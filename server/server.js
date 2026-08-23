@@ -1,5 +1,12 @@
 'use strict';
 
+process.on('uncaughtException', err => {
+  console.error('[server error]', err && err.stack ? err.stack : err);
+});
+process.on('unhandledRejection', err => {
+  console.error('[server promise error]', err && err.stack ? err.stack : err);
+});
+
 const path = require('path');
 const http = require('http');
 const express = require('express');
@@ -17,6 +24,9 @@ const WEAPONS = {
   2: { name: 'DMR', cd: 1000, mag: 5, reloadMs: 2000, bodyDmg: 105, headDmg: 150, fallStart: 50, fallEnd: 50, fallMin: 1 }
 };
 const RESPAWN_DELAY_MS = 3000;
+const WIN_KILLS = 15;
+const WIN_BREAK_MS = 6000;
+let matchEndsAt = 0;
 const PICKUP_INTERVAL_MS = 15000;
 const MAX_PICKUPS = 4;
 const DJ_DURATION_MS = 5000;
@@ -32,6 +42,7 @@ app.use(express.static(path.join(__dirname, '..', 'public')));
 
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server });
+wss.on('error', err => console.error('[ws error]', err.message || err));
 
 let nextId = 1;
 const players = new Map();
@@ -106,16 +117,43 @@ function killPlayer(victim, killerId) {
   victim.hp = 0;
   victim.deaths++;
   victim.deadUntil = Date.now() + RESPAWN_DELAY_MS;
+  const killer = players.get(killerId);
+  if (killer && killer.id !== victim.id) killer.kills++;
   broadcast({
     type: 'death',
     victim: victim.id,
     killer: killerId,
     respawnMs: RESPAWN_DELAY_MS
   });
+  if (killer && killer.kills >= WIN_KILLS && !matchEndsAt) {
+    matchEndsAt = Date.now() + WIN_BREAK_MS;
+    broadcast({ type: 'win', winner: killer.id });
+  }
+}
+
+function resetMatch() {
+  matchEndsAt = 0;
+  for (const p of players.values()) {
+    p.kills = 0;
+    p.deaths = 0;
+    p.hp = MAX_HP;
+    p.alive = true;
+    const s = randomSpawn();
+    p.x = s.x;
+    p.z = s.z;
+    p.ry = s.ry;
+    p.mag = { 1: WEAPONS[1].mag, 2: WEAPONS[2].mag };
+    p.reload = null;
+    p.djUntil = 0;
+    p.nades = 0;
+    p.smokes = 0;
+    broadcast({ type: 'respawn', id: p.id, x: p.x, z: p.z, ry: p.ry });
+  }
+  broadcast({ type: 'reset' });
 }
 
 function handleShoot(player, msg) {
-  if (!player.alive) return;
+  if (!player.alive || matchEndsAt) return;
 
   const slot = msg.slot === 2 ? 2 : 1;
   const weapon = WEAPONS[slot];
@@ -195,7 +233,6 @@ function handleShoot(player, msg) {
 
   victim.hp -= dmg;
   if (victim.hp <= 0) {
-    player.kills++;
     killPlayer(victim, player.id);
     return;
   }
@@ -319,6 +356,7 @@ wss.on('connection', ws => {
 
 function explodeGrenade(p) {
   broadcast({ type: 'explosion', pid: p.id, x: round2(p.x), y: round2(p.y), z: round2(p.z) });
+  if (matchEndsAt) return;
   for (const other of players.values()) {
     if (!other.alive) continue;
     const d = Math.hypot(other.x - p.x, other.z - p.z);
@@ -345,6 +383,8 @@ setInterval(() => {
   const now = Date.now();
   const dt = Math.min((now - lastTick) / 1000, 0.1);
   lastTick = now;
+
+  if (matchEndsAt && now >= matchEndsAt) resetMatch();
 
   for (const p of players.values()) {
     if (!p.alive && now >= p.deadUntil) {
