@@ -34,6 +34,51 @@ const SPEED_DURATION_MS = 20000;
 const SHIELD_DURATION_MS = 15000;
 const SPAWN_PROTECT_MS = 2000;
 
+const MAP_PROPS = [
+  [0, 0, 6, 6, 1.1],
+  [-10, -10, 2.4, 2.4, 2.2],
+  [10, -10, 2.4, 2.4, 2.2],
+  [-10, 10, 2.4, 2.4, 2.2],
+  [10, 10, 2.4, 2.4, 2.2],
+  [0, -14, 8, 1.2, 2.4],
+  [0, 14, 8, 1.2, 2.4],
+  [-19, 0, 1.2, 9, 2.4],
+  [19, 0, 1.2, 9, 2.4],
+  [-14, -20, 2, 2, 1.1],
+  [14, -20, 2, 2, 1.1],
+  [-14, 20, 2, 2, 1.1],
+  [14, 20, 2, 2, 1.1]
+];
+
+function rayAABB(o, d, b) {
+  const minX = b[0] - b[2] / 2;
+  const maxX = b[0] + b[2] / 2;
+  const minZ = b[1] - b[3] / 2;
+  const maxZ = b[1] + b[3] / 2;
+  const invX = 1 / (d[0] || 1e-9);
+  const invZ = 1 / (d[2] || 1e-9);
+  const invY = 1 / (d[1] || 1e-9);
+  const tx1 = (minX - o[0]) * invX;
+  const tx2 = (maxX - o[0]) * invX;
+  const tz1 = (minZ - o[2]) * invZ;
+  const tz2 = (maxZ - o[2]) * invZ;
+  const ty1 = (0 - o[1]) * invY;
+  const ty2 = (b[4] - o[1]) * invY;
+  const tMin = Math.max(Math.min(tx1, tx2), Math.min(tz1, tz2), Math.min(ty1, ty2));
+  const tMax = Math.min(Math.max(tx1, tx2), Math.max(tz1, tz2), Math.max(ty1, ty2));
+  if (tMax < 0 || tMin > tMax) return Infinity;
+  return tMin > 0.001 ? tMin : Infinity;
+}
+
+function propWallDist(origin, dir, maxDist) {
+  let best = maxDist;
+  for (const b of MAP_PROPS) {
+    const t = rayAABB(origin, dir, b);
+    if (t >= 0 && t < best) best = t;
+  }
+  return best;
+}
+
 const PICKUP_TYPES = ['doublejump', 'grenade', 'smoke', 'health', 'speed', 'shield'];
 const PU_LABELS = {
   doublejump: 'DOUBLE JUMP',
@@ -68,7 +113,86 @@ function getRoom(name) {
 function broadcast(room, msg) {
   const data = typeof msg === 'string' ? msg : JSON.stringify(msg);
   for (const p of room.players.values()) {
-    if (p.ws.readyState === 1) p.ws.send(data);
+    if (p.ws && p.ws.readyState === 1) p.ws.send(data);
+  }
+}
+
+function addBots(room, n) {
+  for (let i = 0; i < n; i++) {
+    const id = 'b' + ++nextId;
+    const s = randomSpawn();
+    const bot = {
+      id,
+      ws: null,
+      isBot: true,
+      name: 'BOT-' + (i + 1),
+      x: s.x,
+      y: 1.7,
+      z: s.z,
+      ry: s.ry,
+      pt: 0,
+      sm: 1,
+      keys: { w: false, a: false, s: false, d: false },
+      hp: MAX_HP,
+      alive: true,
+      kills: 0,
+      deaths: 0,
+      deadUntil: 0,
+      spawnUntil: Date.now() + SPAWN_PROTECT_MS,
+      mag: { 1: WEAPONS[1].mag, 2: WEAPONS[2].mag, 5: WEAPONS[5].mag },
+      reload: null,
+      djUntil: 0,
+      speedUntil: 0,
+      shieldUntil: 0,
+      nades: 0,
+      smokes: 0,
+      lastShot: 0,
+      nextThink: 0,
+      strafeSeed: Math.random() * 100
+    };
+    room.players.set(id, bot);
+  }
+}
+
+function updateBot(bot, room, dt, now) {
+  if (!bot.alive || room.matchEndsAt) return;
+  let target = null;
+  let bestD = Infinity;
+  for (const other of room.players.values()) {
+    if (other === bot || !other.alive) continue;
+    if (Date.now() < other.spawnUntil) continue;
+    const d = Math.hypot(other.x - bot.x, other.z - bot.z);
+    if (d < bestD) {
+      bestD = d;
+      target = other;
+    }
+  }
+  if (!target) {
+    bot.keys.w = false;
+    return;
+  }
+  const dx = target.x - bot.x;
+  const dz = target.z - bot.z;
+  const dist = Math.hypot(dx, dz) || 1;
+  const wantYaw = Math.atan2(-dx / dist, -dz / dist);
+  let dYaw = wantYaw - bot.ry;
+  while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+  while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+  bot.ry += clamp(dYaw, -3.2 * dt, 3.2 * dt);
+
+  bot.keys.w = dist > 11;
+  bot.keys.s = dist < 5;
+  bot.keys.a = false;
+  bot.keys.d = Math.sin(now * 0.0011 + bot.strafeSeed) > 0;
+
+  if (now >= (bot.nextThink || 0)) {
+    bot.nextThink = now + 650 + Math.random() * 850;
+    if (dYaw > -0.22 && dYaw < 0.22 && dist < 42) {
+      let dir = normalize3([dx / dist + (Math.random() - 0.5) * 0.07, 0, dz / dist + (Math.random() - 0.5) * 0.07]);
+      if (dir && propWallDist([bot.x, bot.y, bot.z], dir, dist) >= dist - 0.2) {
+        handleShoot(bot, { slot: 1, origin: [round2(bot.x), round2(bot.y), round2(bot.z)], dir }, room);
+      }
+    }
   }
 }
 
@@ -165,11 +289,18 @@ function killPlayer(victim, killerId, room) {
   victim.deadUntil = Date.now() + RESPAWN_DELAY_MS;
   victim.spawnUntil = 0;
   const killer = room.players.get(killerId);
-  if (killer && killer.id !== victim.id) killer.kills++;
+  let streak = 0;
+  if (killer && killer.id !== victim.id) {
+    killer.kills++;
+    killer.streak = (killer.streak || 0) + 1;
+    streak = killer.streak;
+  }
+  victim.streak = 0;
   room.broadcast({
     type: 'death',
     victim: victim.id,
     killer: killerId,
+    streak,
     respawnMs: RESPAWN_DELAY_MS
   });
   if (killer && killer.kills >= WIN_KILLS && !room.matchEndsAt) {
@@ -242,6 +373,7 @@ function handleShoot(player, msg, room) {
   const hitAcc = new Map();
   const rightX = -dir[2];
   const rightZ = dir[0];
+  let wallT = propWallDist(origin, dir, RANGE);
 
   for (let i = 0; i < pellets; i++) {
     let pd = dir;
@@ -267,7 +399,7 @@ function handleShoot(player, msg, room) {
       let isHead = false;
       if (th >= 0 && th <= RANGE) { t = th; isHead = true; }
       if (tb >= 0 && tb <= RANGE && (t < 0 || tb < t)) { t = tb; isHead = false; }
-      if (t < 0) continue;
+      if (t < 0 || t > Math.min(RANGE, wallT)) continue;
       const acc = hitAcc.get(other.id) || { other, dmg: 0, head: false, t: Infinity };
       acc.dmg += isHead ? weapon.headDmg : weapon.bodyDmg;
       acc.head = acc.head || isHead;
@@ -289,7 +421,7 @@ function handleShoot(player, msg, room) {
     }
   }
 
-  const endT = Number.isFinite(bestT) ? bestT : RANGE;
+  const endT = Math.min(Number.isFinite(bestT) ? bestT : RANGE, wallT);
   room.broadcast({
     type: 'shot',
     by: player.id,
@@ -329,6 +461,16 @@ wss.on('connection', (ws, req) => {
   const url = new URL(req.url, 'http://localhost');
   const roomName = (url.searchParams.get('room') || 'global').replace(/[^\w-]/g, '').slice(0, 16) || 'global';
   const room = getRoom(roomName);
+  const botsParam = parseInt(url.searchParams.get('bots'), 10);
+  if (Number.isFinite(botsParam) && botsParam > 0 && room.players.size <= 1 && !room.botsAdded) {
+    room.botsAdded = true;
+    addBots(room, Math.min(botsParam, 6));
+  }
+  const puParam = url.searchParams.get('putype');
+  if (puParam && PICKUP_TYPES.includes(puParam) && !room.forceTypeSet) {
+    room.forceType = puParam;
+    room.forceTypeSet = true;
+  }
 
   const id = 'p' + nextId++;
   const spawn = randomSpawn();
@@ -497,10 +639,15 @@ setInterval(() => {
       simulate(p, dt);
     }
 
+    for (const p of [...room.players.values()]) {
+      if (p.isBot) updateBot(p, room, dt, now);
+    }
+
     if (room.players.size > 0 && now >= room.nextPickupAt) {
       if (room.pickups.size < MAX_PICKUPS) {
         room.nextPickupAt = now + PICKUP_INTERVAL_MS;
-        const type = PICKUP_TYPES[Math.floor(Math.random() * PICKUP_TYPES.length)];
+        const type = room.forceType || PICKUP_TYPES[Math.floor(Math.random() * PICKUP_TYPES.length)];
+        room.forceType = null;
         const lim = ARENA_HALF - 4;
         const u = {
           id: 'u' + room.nextPickupId++,

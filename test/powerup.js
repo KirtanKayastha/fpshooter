@@ -22,12 +22,12 @@ function finish(ok, label) {
   process.exit(ok ? 0 : 1);
 }
 
-setTimeout(() => finish(false, 'timeout'), 150000);
+setTimeout(() => finish(false, 'timeout'), 60000);
 
 (async () => {
   await new Promise(r => setTimeout(r, 1200));
 
-  const ws = new WebSocket(`ws://localhost:${PORT}`);
+  const ws = new WebSocket(`ws://localhost:${PORT}/?putype=grenade`);
   ws.on('error', e => finish(false, 'ws error: ' + e.message));
 
   const st = {

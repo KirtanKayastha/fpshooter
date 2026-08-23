@@ -36,6 +36,51 @@ function finish(ok, label) {
 
 setTimeout(() => finish(false, 'timeout'), 20000);
 
+const PROPS = [
+  [0, 0, 6, 6, 1.1],
+  [-10, -10, 2.4, 2.4, 2.2],
+  [10, -10, 2.4, 2.4, 2.2],
+  [-10, 10, 2.4, 2.4, 2.2],
+  [10, 10, 2.4, 2.4, 2.2],
+  [0, -14, 8, 1.2, 2.4],
+  [0, 14, 8, 1.2, 2.4],
+  [-19, 0, 1.2, 9, 2.4],
+  [19, 0, 1.2, 9, 2.4],
+  [-14, -20, 2, 2, 1.1],
+  [14, -20, 2, 2, 1.1],
+  [-14, 20, 2, 2, 1.1],
+  [14, 20, 2, 2, 1.1]
+];
+
+function lineBlocked(ax, az, bx, bz) {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const steps = Math.max(4, Math.ceil(Math.hypot(dx, dz) * 2));
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const x = ax + dx * t;
+    const z = az + dz * t;
+    for (const b of PROPS) {
+      if (b[4] < 1.3) continue;
+      if (Math.abs(x - b[0]) < b[2] / 2 + 0.35 && Math.abs(z - b[1]) < b[3] / 2 + 0.35) return true;
+    }
+  }
+  return false;
+}
+
+function findClearSpot(bx, bz) {
+  for (const r of [13, 16, 19, 22]) {
+    for (let a = 0; a < 16; a++) {
+      const ang = (a / 16) * Math.PI * 2;
+      const sx = +(bx + Math.cos(ang) * r).toFixed(2);
+      const sz = +(bz + Math.sin(ang) * r).toFixed(2);
+      if (Math.abs(sx) > 26 || Math.abs(sz) > 26) continue;
+      if (!lineBlocked(sx, sz, bx, bz)) return { x: sx, z: sz };
+    }
+  }
+  return null;
+}
+
 (async () => {
   await new Promise(r => setTimeout(r, 1200));
 
@@ -60,13 +105,28 @@ setTimeout(() => finish(false, 'timeout'), 20000);
     tRespawn: 0,
     respawnDone: false,
     board: false,
-    frozenSamples: []
+    frozenSamples: [],
+    moveTarget: null,
+    lastRelocateShots: 0
   };
 
   const norm = (dx, dz) => {
     const l = Math.hypot(dx, dz) || 1;
     return [dx / l, dz / l];
   };
+
+  function steerTo(target) {
+    if (!target || !Number.isFinite(st.a.x)) return;
+    const dx = target.x - st.a.x;
+    const dz = target.z - st.a.z;
+    if (Math.hypot(dx, dz) < 0.8) { st.moveTarget = null; return; }
+    const [ux, uz] = norm(dx, dz);
+    wsA.send(JSON.stringify({
+      type: 'input',
+      keys: { w: true },
+      ry: +Math.atan2(-ux, -uz).toFixed(3)
+    }));
+  }
 
   const wsA = new WebSocket(`ws://localhost:${PORT}`);
   const wsB = new WebSocket(`ws://localhost:${PORT}`);
@@ -108,11 +168,17 @@ setTimeout(() => finish(false, 'timeout'), 20000);
           console.log('in range (' + dist.toFixed(1) + 'm), firing');
           if (inputTimer) clearInterval(inputTimer);
           inputTimer = setInterval(() => {
-            wsA.send(JSON.stringify({ type: 'input', keys: {}, ry: 0 }));
+            wsA.send(JSON.stringify({ type: 'input', keys: st.moveTarget ? { w: true } : {}, ry: 0 }));
           }, 100);
+          steerTo(st.moveTarget);
           shotTimer = setInterval(() => {
-            if (!st.a.x !== !st.b.x) return;
             if (st.a.x === null || st.b.x === null || st.b.alive === false) return;
+            if (st.shotCount - (st.lastRelocateShots || 0) >= 6 && lineBlocked(st.a.x, st.a.z, st.b.x, st.b.z)) {
+              st.lastRelocateShots = st.shotCount;
+              const spot = findClearSpot(st.b.x, st.b.z);
+              if (spot) { st.moveTarget = spot; console.log('relocating to clear line'); }
+              return;
+            }
             const [ux, uz] = norm(st.b.x - st.a.x, st.b.z - st.a.z);
             wsA.send(JSON.stringify({
               type: 'shoot',

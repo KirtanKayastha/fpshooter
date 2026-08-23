@@ -364,8 +364,24 @@
     const WALL_T = 1;
     const EYE = 1.7;
     const SPEED = 14;
-    const ROOM = (new URLSearchParams(location.search).get('room') || 'global').replace(/[^\w-]/g, '').slice(0, 16);
-    const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '?room=' + encodeURIComponent(ROOM);
+const ROOM = (new URLSearchParams(location.search).get('room') || 'global').replace(/[^\w-]/g, '').slice(0, 16);
+const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '?room=' + encodeURIComponent(ROOM);
+
+const MAP_PROPS = [
+  [0, 0, 6, 6, 1.1],
+  [-10, -10, 2.4, 2.4, 2.2],
+  [10, -10, 2.4, 2.4, 2.2],
+  [-10, 10, 2.4, 2.4, 2.2],
+  [10, 10, 2.4, 2.4, 2.2],
+  [0, -14, 8, 1.2, 2.4],
+  [0, 14, 8, 1.2, 2.4],
+  [-19, 0, 1.2, 9, 2.4],
+  [19, 0, 1.2, 9, 2.4],
+  [-14, -20, 2, 2, 1.1],
+  [14, -20, 2, 2, 1.1],
+  [-14, 20, 2, 2, 1.1],
+  [14, 20, 2, 2, 1.1]
+];
     const NET_HZ = 30;
     const INTERP_DELAY = 100;
     const GRAVITY = 30;
@@ -509,6 +525,46 @@
       wall.position.set(def.x, WALL_H / 2, def.z);
       scene.add(wall);
       solids.push(wall);
+    }
+
+    const propTexBase = makeConcreteTexture();
+    for (const b of MAP_PROPS) {
+      const t = propTexBase.clone();
+      t.needsUpdate = true;
+      t.repeat.set(Math.max(1, b[2] / 3), Math.max(1, b[4] / 3));
+      const m = new THREE.Mesh(
+        new THREE.BoxGeometry(b[2], b[4], b[3]),
+        new THREE.MeshStandardMaterial({ map: t })
+      );
+      m.position.set(b[0], b[4] / 2, b[1]);
+      scene.add(m);
+      solids.push(m);
+    }
+
+    function groundHeightAt(x, z) {
+      let g = 0;
+      for (const b of MAP_PROPS) {
+        if (Math.abs(x - b[0]) < b[2] / 2 + 0.2 && Math.abs(z - b[1]) < b[3] / 2 + 0.2 && g < b[4]) g = b[4];
+      }
+      return g;
+    }
+
+    function collideProps(x, z, r, feetY) {
+      for (const b of MAP_PROPS) {
+        if (feetY >= b[4] - 0.25) continue;
+        const cx = THREE.MathUtils.clamp(x, b[0] - b[2] / 2, b[0] + b[2] / 2);
+        const cz = THREE.MathUtils.clamp(z, b[1] - b[3] / 2, b[1] + b[3] / 2);
+        let dx = x - cx;
+        let dz = z - cz;
+        let d2 = dx * dx + dz * dz;
+        if (d2 < r * r) {
+          if (d2 < 1e-6) { dz = 1; d2 = 1; }
+          const d = Math.sqrt(d2);
+          x = cx + (dx / d) * r;
+          z = cz + (dz / d) * r;
+        }
+      }
+      return [x, z];
     }
 
     scene.add(new THREE.HemisphereLight(0xbfd6e8, 0x5a5148, 1.1));
@@ -757,6 +813,7 @@
       curSlot = n;
       itemSel = null;
       lastWeapon = n;
+      switchT = 0;
       reloading = false;
       handItem.visible = false;
       gunStatusEl.textContent = '';
@@ -779,6 +836,7 @@
       ads = false;
       reloading = false;
       mouseDown = false;
+      switchT = 0;
       handItem.visible = true;
       handItem.material.color.set(kind === 'grenade' ? 0x37474f : 0x90a4ae);
       updateSlotHud();
@@ -1811,6 +1869,13 @@
 
         if (msg.type === 'death') {
           addKillFeed(msg.killer, msg.victim);
+          if (msg.killer === myId && Number.isFinite(msg.streak) && msg.streak >= 2) {
+            const streakTxt = msg.streak === 2 ? 'DOUBLE KILL' :
+              msg.streak === 3 ? 'TRIPLE KILL' :
+              msg.streak === 4 ? 'QUAD KILL' : 'RAMPAGE x' + msg.streak;
+            showToast(streakTxt);
+            playTone({ type: 'square', f0: 650, f1: 1200, dur: 0.15, gain: 0.16 });
+          }
           if (msg.victim === myId) {
             deadInfo = {
               until: performance.now() + (Number.isFinite(msg.respawnMs) ? msg.respawnMs : 3000)
@@ -1820,7 +1885,7 @@
             sfxHurt();
             respawnEl.classList.add('on');
             respawnTextEl.innerHTML =
-              'FRAGGED by ' + (msg.killer === myId ? 'yourself' : 'Player ' + msg.killer) +
+              'FRAGGED by ' + (msg.killer === myId ? 'yourself' : displayName(msg.killer)) +
               '<small>Respawning...</small>';
           } else {
             removeRemote(msg.victim);
@@ -2084,6 +2149,7 @@
     let lastEffSm = 1;
     let lastStepPhase = 0;
     let mmFrame = 0;
+    let switchT = 1;
 
     const domCache = { scope: false, dot: false, cross: '1', gunVis: true, cdOn: false, cdSlot: 0 };
     renderer.setAnimationLoop(() => {
@@ -2111,15 +2177,20 @@
         selfPos.z = THREE.MathUtils.clamp(
           selfPos.z + ((-cy) * fAmt + (-sy) * sAmt) * spd * delta, -lim, lim
         );
-        if (!grounded) {
+        const fixed = collideProps(selfPos.x, selfPos.z, 0.55, eyeY - EYE);
+        selfPos.x = fixed[0];
+        selfPos.z = fixed[1];
+        const floorEye = groundHeightAt(selfPos.x, selfPos.z) + EYE;
+        if (!grounded || eyeY > floorEye + 0.001) {
           vy -= GRAVITY * delta;
           eyeY += vy * delta;
-          if (eyeY <= EYE) {
-            eyeY = EYE;
-            vy = 0;
-            grounded = true;
-            jump2Used = false;
-          }
+          grounded = false;
+        }
+        if (eyeY <= floorEye) {
+          eyeY = floorEye;
+          vy = 0;
+          grounded = true;
+          jump2Used = false;
         }
       }
 
@@ -2333,12 +2404,14 @@
           });
         }
       }
+      switchT = Math.min(1, switchT + delta * 4.5);
+      const lower = 1 - switchT;
       gunGroup.position.set(
         0.26 + (off.x - 0.26) * adsT + Math.cos(bobT * 0.5) * 0.006 * bobAmp,
-        -0.22 + (off.y + 0.22) * adsT + Math.sin(bobT) * 0.009 * bobAmp,
+        -0.22 + (off.y + 0.22) * adsT + Math.sin(bobT) * 0.009 * bobAmp - lower * 0.34,
         -0.5 + (off.z + 0.5) * adsT + gunKick * 0.06 * (1 - 0.5 * adsT)
       );
-      gunGroup.rotation.x = gunKick * 0.12 * (1 - 0.7 * adsT);
+      gunGroup.rotation.x = gunKick * 0.12 * (1 - 0.7 * adsT) + lower * 0.6;
 
       if (recoilPitch > 0.0001) {
         const r = recoilPitch * Math.min(1, 8 * delta);
