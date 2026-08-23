@@ -22,7 +22,7 @@ const MAX_HP = 100;
 const WEAPONS = {
   1: { name: 'RIFLE', cd: 100, mag: 30, reloadMs: 1500, bodyDmg: 24, headDmg: 46, fallStart: 15, fallEnd: 45, fallMin: 0.6 },
   2: { name: 'DMR', cd: 1000, mag: 5, reloadMs: 2000, bodyDmg: 105, headDmg: 150, fallStart: 50, fallEnd: 50, fallMin: 1 },
-  5: { name: 'SHOTGUN', cd: 950, mag: 6, reloadMs: 2200, bodyDmg: 13, headDmg: 20, pellets: 8, spread: 0.09, fallStart: 8, fallEnd: 22, fallMin: 0.35 }
+  5: { name: 'SHOTGUN', cd: 950, mag: 6, reloadMs: 2200, bodyDmg: 13, headDmg: 20, pellets: 8, spread: 0.11, range: 18, hitBody: 1.05, hitHead: 0.3, fallStart: 7, fallEnd: 16, fallMin: 0.35 }
 };
 const RESPAWN_DELAY_MS = 3000;
 const WIN_KILLS = 15;
@@ -236,6 +236,9 @@ function handleShoot(player, msg, room) {
   player.spawnUntil = 0;
 
   const pellets = weapon.pellets || 1;
+  const RANGE = weapon.range ?? SHOOT_RANGE;
+  const hitR = weapon.hitBody ?? 0.65;
+  const hitH = weapon.hitHead ?? 0.19;
   const hitAcc = new Map();
   const rightX = -dir[2];
   const rightZ = dir[0];
@@ -258,12 +261,12 @@ function handleShoot(player, msg, room) {
     for (const other of room.players.values()) {
       if (other.id === player.id || !other.alive) continue;
       if (Date.now() < other.spawnUntil) continue;
-      const tb = raySphere(origin, pd, other.x, other.y - 0.62, other.z, 0.65);
-      const th = raySphere(origin, pd, other.x, other.y - 0.22, other.z, 0.19);
+      const tb = raySphere(origin, pd, other.x, other.y - 0.62, other.z, hitR);
+      const th = raySphere(origin, pd, other.x, other.y - 0.22, other.z, hitH);
       let t = -1;
       let isHead = false;
-      if (th >= 0 && th <= SHOOT_RANGE) { t = th; isHead = true; }
-      if (tb >= 0 && tb <= SHOOT_RANGE && (t < 0 || tb < t)) { t = tb; isHead = false; }
+      if (th >= 0 && th <= RANGE) { t = th; isHead = true; }
+      if (tb >= 0 && tb <= RANGE && (t < 0 || tb < t)) { t = tb; isHead = false; }
       if (t < 0) continue;
       const acc = hitAcc.get(other.id) || { other, dmg: 0, head: false, t: Infinity };
       acc.dmg += isHead ? weapon.headDmg : weapon.bodyDmg;
@@ -286,7 +289,7 @@ function handleShoot(player, msg, room) {
     }
   }
 
-  const endT = Number.isFinite(bestT) ? bestT : SHOOT_RANGE;
+  const endT = Number.isFinite(bestT) ? bestT : RANGE;
   room.broadcast({
     type: 'shot',
     by: player.id,
