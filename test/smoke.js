@@ -17,7 +17,7 @@ function checkStatic() {
 
 const child = spawn(process.execPath, ['server/server.js'], {
   env: { ...process.env, PORT: String(PORT) },
-  stdio: 'ignore'
+  stdio: 'inherit'
 });
 
 let finished = false;

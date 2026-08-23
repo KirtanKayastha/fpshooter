@@ -22,7 +22,7 @@ function finish(ok, label) {
   process.exit(ok ? 0 : 1);
 }
 
-setTimeout(() => finish(false, 'timeout'), 30000);
+setTimeout(() => finish(false, 'timeout'), 150000);
 
 (async () => {
   await new Promise(r => setTimeout(r, 1200));

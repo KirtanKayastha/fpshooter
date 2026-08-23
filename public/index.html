@@ -52,6 +52,11 @@
       text-shadow: 0 1px 2px #000; user-select: none;
     }
     #net.on { color: #81c784; }
+    #minimap {
+      position: fixed; left: 12px; top: 40px; z-index: 4;
+      background: rgba(8, 12, 16, 0.6);
+      border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 6px;
+    }
     #puTimer {
       position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5;
       padding: 5px 16px; border-radius: 14px; background: rgba(0, 0, 0, 0.55);
@@ -323,6 +328,7 @@
     <div><h1 id="winTitle">VICTORY</h1><p id="winSub"></p></div>
   </div>
   <div id="net">Disconnected</div>
+  <canvas id="minimap" width="140" height="140"></canvas>
   <div id="puTimer">POWER-UP IN --</div>
     <div id="hud">
       <div id="slots">
@@ -330,6 +336,7 @@
         <div class="slot" id="slot2"><span class="key">2</span><span>DMR</span><span class="attname" id="att2">IRON</span><span class="ammo" id="ammo2">5</span><div class="cdbar"><i></i></div></div>
         <div class="slot" id="slot3"><span class="key">3</span><span>NADE</span><span class="ammo" id="ammo3">0</span></div>
         <div class="slot" id="slot4"><span class="key">4</span><span>SMOKE</span><span class="ammo" id="ammo4">0</span></div>
+        <div class="slot" id="slot5"><span class="key">5</span><span>SHOTGUN</span><span class="ammo" id="ammo5">6</span><div class="cdbar"><i></i></div></div>
       </div>
       <div id="hpbar">
         <div id="hpfill"></div>
@@ -357,7 +364,8 @@
     const WALL_T = 1;
     const EYE = 1.7;
     const SPEED = 14;
-    const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host;
+    const ROOM = (new URLSearchParams(location.search).get('room') || 'global').replace(/[^\w-]/g, '').slice(0, 16);
+    const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '?room=' + encodeURIComponent(ROOM);
     const NET_HZ = 30;
     const INTERP_DELAY = 100;
     const GRAVITY = 30;
@@ -366,7 +374,8 @@
     const TRACER_LEN = 2;
     const WEAPONS = {
       1: { name: 'RIFLE', cd: 100, mag: 30, reload: 1500 },
-      2: { name: 'DMR', cd: 1000, mag: 5, reload: 2000 }
+      2: { name: 'DMR', cd: 1000, mag: 5, reload: 2000 },
+      5: { name: 'SHOTGUN', cd: 950, mag: 6, reload: 2200 }
     };
     let curSlot = 1;
     let itemSel = null;
@@ -643,6 +652,7 @@
       keys[e.code] = true;
       if (e.code === 'Digit1') setSlot(1);
       if (e.code === 'Digit2') setSlot(2);
+      if (e.code === 'Digit5') setSlot(5);
       if (e.code === 'Digit3') setItem('grenade');
       if (e.code === 'Digit4') setItem('smoke');
       if (e.code === 'KeyR') startReload();
@@ -676,11 +686,15 @@
       document.getElementById('slot1'),
       document.getElementById('slot2'),
       document.getElementById('slot3'),
-      document.getElementById('slot4')
+      document.getElementById('slot4'),
+      document.getElementById('slot5')
     ];
     const ammoEls = [
       document.getElementById('ammo1'),
-      document.getElementById('ammo2')
+      document.getElementById('ammo2'),
+      document.getElementById('ammo3'),
+      document.getElementById('ammo4'),
+      document.getElementById('ammo5')
     ];
     const gunStatusEl = document.getElementById('gunstatus');
     const scopeEl = document.getElementById('scope');
@@ -692,19 +706,23 @@
     const buffsEl = document.getElementById('buffs');
     const cdFills = [
       document.querySelector('#slot1 .cdbar i'),
-      document.querySelector('#slot2 .cdbar i')
+      document.querySelector('#slot2 .cdbar i'),
+      document.querySelector('#slot5 .cdbar i')
     ];
     const cdBars = [
       document.querySelector('#slot1 .cdbar'),
-      document.querySelector('#slot2 .cdbar')
+      document.querySelector('#slot2 .cdbar'),
+      document.querySelector('#slot5 .cdbar')
     ];
     const puTimerEl = document.getElementById('puTimer');
+    const mmEl = document.getElementById('minimap');
+    const mmCtx = mmEl.getContext('2d');
     const killfeedEl = document.getElementById('killfeed');
     const winEl = document.getElementById('winScreen');
     const winTitleEl = document.getElementById('winTitle');
     const winSubEl = document.getElementById('winSub');
 
-    const ammo = { 1: WEAPONS[1].mag, 2: WEAPONS[2].mag };
+    const ammo = { 1: WEAPONS[1].mag, 2: WEAPONS[2].mag, 5: WEAPONS[5].mag };
     let reloading = false;
     let reloadEndsAt = 0;
     let mouseDown = false;
@@ -719,10 +737,7 @@
     }
 
     function updateAmmoHud() {
-      ammoEls[0].textContent = ammo[1];
-      ammoEls[1].textContent = ammo[2];
-      document.getElementById('ammo3').textContent = myNades;
-      document.getElementById('ammo4').textContent = mySmokes;
+      for (let i = 0; i < 5; i++) ammoEls[i].textContent = [ammo[1], ammo[2], myNades, mySmokes, ammo[5]][i];
       updateSlotHud();
     }
 
@@ -738,7 +753,7 @@
     }
 
     function setSlot(n) {
-      if (n !== 1 && n !== 2) return;
+      if (n !== 1 && n !== 2 && n !== 5) return;
       curSlot = n;
       itemSel = null;
       lastWeapon = n;
@@ -746,9 +761,8 @@
       handItem.visible = false;
       gunStatusEl.textContent = '';
       slotEls.forEach((el, i) => el.classList.toggle('active', i === n - 1));
-      weaponModels[1].visible = n === 1;
-      weaponModels[2].visible = n === 2;
-      const mz = n === 2 ? -0.82 : -0.64;
+      for (const k of [1, 2, 5]) weaponModels[k].visible = k === n;
+      const mz = n === 2 ? -0.82 : n === 5 ? -0.72 : -0.64;
       muzzle.position.z = mz;
       flashMesh.position.z = mz - 0.04;
       updateOptic();
@@ -978,6 +992,9 @@
     let djUntilMs = 0;
     let myNades = 0;
     let mySmokes = 0;
+    let mySpd = 0;
+    let myShd = 0;
+    let mySp = false;
     let jump2Used = false;
     let lastThrowAt = -Infinity;
     let buffLast = '';
@@ -1044,7 +1061,14 @@
       return r.group.position.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.3, 1.95, (Math.random() - 0.5) * 0.3));
     }
 
-    const PU_COLORS = { doublejump: 0xffd54f, grenade: 0xff7043, smoke: 0xb0bec5 };
+    const PU_COLORS = {
+      doublejump: 0xffd54f,
+      grenade: 0xff7043,
+      smoke: 0xb0bec5,
+      health: 0xff4d6a,
+      speed: 0x69f0ae,
+      shield: 0x4fc3f7
+    };
 
     function showToast(text) {
       gunStatusEl.textContent = text;
@@ -1293,11 +1317,27 @@
       return g;
     }
 
-    const weaponModels = { 1: buildRifle(), 2: buildDMR() };
+    function buildShotgun() {
+      const g = new THREE.Group();
+      g.add(mkBox(0.08, 0.07, 0.3, matReceiver, 0, 0.03, -0.02));
+      g.add(mkBox(0.062, 0.055, 0.2, matPolymer, 0, -0.02, 0.04));
+      g.add(mkBox(0.008, 0.026, 0.008, matDark, 0, -0.05, 0.03));
+      g.add(mkBox(0.045, 0.1, 0.05, matPolymer, 0, -0.08, 0.1, -0.3));
+      g.add(mkBox(0.06, 0.09, 0.12, matPolymer, 0, 0.005, 0.26));
+      g.add(mkCyl(0.017, 0.36, matDark, 0, 0.035, -0.38));
+      g.add(mkCyl(0.015, 0.32, matDark, 0, -0.01, -0.34));
+      g.add(mkBox(0.055, 0.05, 0.13, matAccent, 0, -0.012, -0.33));
+      g.add(mkCyl(0.021, 0.05, matAccent, 0, 0.035, -0.58));
+      return g;
+    }
+
+    const weaponModels = { 1: buildRifle(), 2: buildDMR(), 5: buildShotgun() };
     weaponModels[1].visible = true;
     weaponModels[2].visible = false;
+    weaponModels[5].visible = false;
     gunGroup.add(weaponModels[1]);
     gunGroup.add(weaponModels[2]);
+    gunGroup.add(weaponModels[5]);
 
     const muzzle = new THREE.Object3D();
     muzzle.position.set(0, 0.02, -0.64);
@@ -1540,6 +1580,9 @@
           djUntilMs = Number.isFinite(p.dj) && p.dj > 0
             ? performance.now() + p.dj * 1000
             : 0;
+          mySpd = Number.isFinite(p.spd) ? p.spd : 0;
+          myShd = Number.isFinite(p.shd) ? p.shd : 0;
+          mySp = !!p.sp;
           if (Number.isFinite(p.nextPu)) puAtLocal = performance.now() + p.nextPu * 1000;
           if (prevN !== myNades || prevS !== mySmokes) updateAmmoHud();
           continue;
@@ -1794,7 +1837,7 @@
         }
 
         if (msg.type === 'pickupSpawn') {
-          showToast(msg.kind.toUpperCase() + ' DROPPED - CHECK THE BEACON');
+          showToast(msg.kind + ' DROPPED - CHECK THE BEACON');
           playTone({ type: 'triangle', f0: 600, f1: 1000, dur: 0.12, gain: 0.14 });
           return;
         }
@@ -1864,6 +1907,7 @@
           if (msg.id === myId) {
             deadInfo = null;
             respawnEl.classList.remove('on');
+            showToast('SPAWN PROTECTION');
           }
           return;
         }
@@ -1918,7 +1962,8 @@
         },
         y: +eyeY.toFixed(2),
         ry: +euler.y.toFixed(3),
-        pt: +euler.x.toFixed(3)
+        pt: +euler.x.toFixed(3),
+        sm: lastEffSm
       }));
     }
 
@@ -2035,6 +2080,10 @@
     const selfPos = new THREE.Vector3(0, EYE, ARENA / 2 - 6);
     let eyeY = EYE;
     let crouchT = 0;
+    let sprintT = 0;
+    let lastEffSm = 1;
+    let lastStepPhase = 0;
+    let mmFrame = 0;
 
     const domCache = { scope: false, dot: false, cross: '1', gunVis: true, cdOn: false, cdSlot: 0 };
     renderer.setAnimationLoop(() => {
@@ -2047,7 +2096,10 @@
         );
         isMoving = dir.lengthSq() > 0;
         if (isMoving) dir.normalize();
-        const spd = SPEED * (1 - 0.35 * adsT - 0.4 * crouchT);
+        const sprinting = (keys.ShiftLeft || keys.ShiftRight) && isMoving && grounded && crouchT < 0.5 && !itemSel;
+        sprintT += ((sprinting ? 1 : 0) - sprintT) * Math.min(1, 8 * delta);
+        lastEffSm = +(1 - 0.35 * adsT - 0.4 * crouchT + 0.45 * sprintT).toFixed(2);
+        const spd = SPEED * lastEffSm;
         euler.setFromQuaternion(camera.quaternion);
         const sy = Math.sin(euler.y);
         const cy = Math.cos(euler.y);
@@ -2109,8 +2161,11 @@
       const buffParts = [];
       const djLeft = djUntilMs - now;
       if (djLeft > 0) buffParts.push('DOUBLE JUMP ' + Math.ceil(djLeft / 1000) + 's');
+      if (mySpd > 0) buffParts.push('SPEED ' + mySpd + 's');
+      if (myShd > 0) buffParts.push('SHIELD ' + myShd + 's');
       if (myNades > 0) buffParts.push('GRENADE x' + myNades + ' [F]');
       if (mySmokes > 0) buffParts.push('SMOKE x' + mySmokes + ' [V]');
+      if (mySp) buffParts.unshift('SPAWN PROTECTED');
       const bt = buffParts.join('   ');
       if (bt !== buffLast) {
         buffLast = bt;
@@ -2255,7 +2310,7 @@
       if (domCache.cross !== crossOp) { domCache.cross = crossOp; crosshairEl.style.opacity = crossOp; }
       if (domCache.gunVis !== gunVis) { domCache.gunVis = gunVis; gunGroup.visible = gunVis; }
 
-      const targetFov = 75 + (adsFov() - 75) * adsT;
+      const targetFov = 75 + (adsFov() - 75) * adsT + sprintT * 6 * (1 - adsT);
       if (Math.abs(camera.fov - targetFov) > 0.05) {
         camera.fov += (targetFov - camera.fov) * Math.min(1, 14 * delta);
         camera.updateProjectionMatrix();
@@ -2264,7 +2319,20 @@
 
       const off = adsOffset();
       const bobAmp = 1 - 0.7 * adsT;
-      if (isMoving && grounded) bobT += delta * 11;
+      if (isMoving && grounded) bobT += delta * (11 + sprintT * 5);
+
+      const stepPhase = Math.floor(bobT / Math.PI);
+      if (stepPhase !== lastStepPhase) {
+        lastStepPhase = stepPhase;
+        if (isMoving && controls.isLocked) {
+          playNoise({
+            dur: 0.05,
+            f0: crouchT > 0.5 ? 320 : 560,
+            f1: 200,
+            gain: crouchT > 0.5 ? 0.03 : 0.06
+          });
+        }
+      }
       gunGroup.position.set(
         0.26 + (off.x - 0.26) * adsT + Math.cos(bobT * 0.5) * 0.006 * bobAmp,
         -0.22 + (off.y + 0.22) * adsT + Math.sin(bobT) * 0.009 * bobAmp,
@@ -2278,6 +2346,42 @@
         recoilPitch -= r;
       } else {
         recoilPitch = 0;
+      }
+
+      mmFrame ^= 1;
+      if (!mmFrame) {
+        const s = 140 / (ARENA + 6);
+        const c2 = 70;
+        const colHex = c => '#' + new THREE.Color(c).getHexString();
+        mmCtx.clearRect(0, 0, 140, 140);
+        mmCtx.fillStyle = 'rgba(15, 20, 26, 0.9)';
+        mmCtx.fillRect(0, 0, 140, 140);
+        mmCtx.strokeStyle = '#455a64';
+        mmCtx.lineWidth = 1;
+        mmCtx.strokeRect(c2 - half * s, c2 - half * s, ARENA * s, ARENA * s);
+        for (const [id, pm] of powerMeshes) {
+          mmCtx.fillStyle = colHex(PU_COLORS[pm.kind] ?? 0xffffff);
+          mmCtx.fillRect(c2 + pm.mesh.position.x * s - 2.5, c2 + pm.mesh.position.z * s - 2.5, 5, 5);
+        }
+        for (const [id, r] of remotes) {
+          if (!r.group.visible) continue;
+          mmCtx.fillStyle = playerColor(id);
+          mmCtx.beginPath();
+          mmCtx.arc(c2 + r.group.position.x * s, c2 + r.group.position.z * s, 3, 0, Math.PI * 2);
+          mmCtx.fill();
+        }
+        euler.setFromQuaternion(camera.quaternion);
+        const mx = c2 + selfPos.x * s;
+        const mz = c2 + selfPos.z * s;
+        mmCtx.fillStyle = '#4fc3f7';
+        mmCtx.beginPath();
+        mmCtx.arc(mx, mz, 3.5, 0, Math.PI * 2);
+        mmCtx.fill();
+        mmCtx.strokeStyle = '#4fc3f7';
+        mmCtx.beginPath();
+        mmCtx.moveTo(mx, mz);
+        mmCtx.lineTo(mx - Math.sin(euler.y) * 8, mz - Math.cos(euler.y) * 8);
+        mmCtx.stroke();
       }
 
       renderer.render(scene, camera);
