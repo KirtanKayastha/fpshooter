@@ -798,7 +798,7 @@ const MAP_PROPS = [
     }
 
     function startReload() {
-      if (reloading || deadInfo || ammo[curSlot] === WEAPONS[curSlot].mag) return;
+      if (reloading || deadInfo || itemSel || ammo[curSlot] === WEAPONS[curSlot].mag) return;
       reloading = true;
       reloadEndsAt = performance.now() + WEAPONS[curSlot].reload;
       gunStatusEl.textContent = 'RELOADING...';
@@ -1129,10 +1129,11 @@ const MAP_PROPS = [
     };
 
     function showToast(text) {
+      if (reloading && text !== 'RELOADING...') return;
       gunStatusEl.textContent = text;
       clearTimeout(showToast._t);
       showToast._t = setTimeout(() => {
-        if (gunStatusEl.textContent === text) gunStatusEl.textContent = '';
+        if (gunStatusEl.textContent === text) gunStatusEl.textContent = reloading ? 'RELOADING...' : '';
       }, 1400);
     }
 
@@ -2039,7 +2040,7 @@ const MAP_PROPS = [
     let lastShotAt = -Infinity;
 
     function tryShoot() {
-      if (!controls.isLocked || deadInfo || reloading || winInfo) return;
+      if (!controls.isLocked || deadInfo || reloading || winInfo || itemSel) return;
       const w = WEAPONS[curSlot];
       const now = performance.now();
       if (now - lastShotAt < w.cd) return;
@@ -2361,6 +2362,19 @@ const MAP_PROPS = [
         const t = 1 - f.life / 0.28;
         f.mesh.scale.setScalar(1 + t * 12);
         f.mesh.material.opacity = 0.9 * (1 - t);
+      }
+
+      for (let i = dmgLive.length - 1; i >= 0; i--) {
+        const d = dmgLive[i];
+        d.life -= delta;
+        if (d.life <= 0) {
+          scene.remove(d.spr);
+          dmgPool.push(d.spr);
+          dmgLive.splice(i, 1);
+          continue;
+        }
+        d.spr.position.y += delta * 0.9;
+        d.spr.material.opacity = Math.min(1, d.life / 0.4);
       }
 
       gunKick = Math.max(0, gunKick - delta * 9);
