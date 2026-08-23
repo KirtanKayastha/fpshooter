@@ -2179,18 +2179,18 @@
         puTimerEl.textContent = puTxt;
       }
 
+      const CD_IDX = { 1: 0, 2: 1, 5: 2 };
       const cdFrac = Math.max(0, Math.min(1, (now - lastShotAt) / WEAPONS[curSlot].cd));
       const cdPct = Math.round(cdFrac * 20) * 5;
       if (cdPct !== cdPctLast) {
         cdPctLast = cdPct;
-        cdFills[curSlot - 1].style.transform = 'scaleX(' + cdFrac + ')';
+        cdFills[CD_IDX[curSlot]].style.transform = 'scaleX(' + cdFrac + ')';
       }
-      const barOn = cdFrac < 1;
+      const barOn = cdFrac < 1 && !itemSel;
       if (domCache.cdOn !== barOn || domCache.cdSlot !== curSlot) {
         domCache.cdOn = barOn;
         domCache.cdSlot = curSlot;
-        cdBars[0].classList.toggle('on', barOn && curSlot === 1);
-        cdBars[1].classList.toggle('on', barOn && curSlot === 2);
+        cdBars.forEach((b, i) => b.classList.toggle('on', barOn && [1, 2, 5][i] === curSlot));
         cdPctLast = -1;
       }
 
