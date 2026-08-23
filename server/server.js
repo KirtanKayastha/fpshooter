@@ -34,21 +34,38 @@ const SPEED_DURATION_MS = 20000;
 const SHIELD_DURATION_MS = 15000;
 const SPAWN_PROTECT_MS = 2000;
 
-const MAP_PROPS = [
-  [0, 0, 6, 6, 1.1],
-  [-10, -10, 2.4, 2.4, 2.2],
-  [10, -10, 2.4, 2.4, 2.2],
-  [-10, 10, 2.4, 2.4, 2.2],
-  [10, 10, 2.4, 2.4, 2.2],
-  [0, -14, 8, 1.2, 2.4],
-  [0, 14, 8, 1.2, 2.4],
-  [-19, 0, 1.2, 9, 2.4],
-  [19, 0, 1.2, 9, 2.4],
-  [-14, -20, 2, 2, 1.1],
-  [14, -20, 2, 2, 1.1],
-  [-14, 20, 2, 2, 1.1],
-  [14, 20, 2, 2, 1.1]
-];
+const MAP_LAYOUTS = {
+  1: [
+    [0, 0, 6, 6, 1.1],
+    [-10, -10, 2.4, 2.4, 2.2],
+    [10, -10, 2.4, 2.4, 2.2],
+    [-10, 10, 2.4, 2.4, 2.2],
+    [10, 10, 2.4, 2.4, 2.2],
+    [0, -14, 8, 1.2, 2.4],
+    [0, 14, 8, 1.2, 2.4],
+    [-19, 0, 1.2, 9, 2.4],
+    [19, 0, 1.2, 9, 2.4],
+    [-14, -20, 2, 2, 1.1],
+    [14, -20, 2, 2, 1.1],
+    [-14, 20, 2, 2, 1.1],
+    [14, 20, 2, 2, 1.1]
+  ],
+  2: [
+    [0, 0, 3, 3, 4],
+    [-12, -6, 5, 1.2, 2.4],
+    [12, 6, 5, 1.2, 2.4],
+    [-6, 12, 1.2, 5, 2.4],
+    [6, -12, 1.2, 5, 2.4],
+    [-16, -16, 3, 3, 1.1],
+    [16, -16, 3, 3, 1.1],
+    [-16, 16, 3, 3, 1.1],
+    [16, 16, 3, 3, 1.1],
+    [-20, 0, 1.2, 8, 2.2],
+    [20, 0, 1.2, 8, 2.2],
+    [0, -20, 10, 1.2, 2.2],
+    [0, 20, 10, 1.2, 2.2]
+  ]
+};
 
 function rayAABB(o, d, b) {
   const minX = b[0] - b[2] / 2;
@@ -70,9 +87,9 @@ function rayAABB(o, d, b) {
   return tMin > 0.001 ? tMin : Infinity;
 }
 
-function propWallDist(origin, dir, maxDist) {
+function propWallDist(origin, dir, maxDist, props) {
   let best = maxDist;
-  for (const b of MAP_PROPS) {
+  for (const b of props) {
     const t = rayAABB(origin, dir, b);
     if (t >= 0 && t < best) best = t;
   }
@@ -91,11 +108,12 @@ const PU_LABELS = {
 
 const rooms = new Map();
 
-function getRoom(name) {
+function getRoom(name, props) {
   let r = rooms.get(name);
   if (!r) {
     r = {
       name,
+      props: props || MAP_LAYOUTS[1],
       players: new Map(),
       pickups: new Map(),
       projectiles: [],
@@ -117,7 +135,7 @@ function broadcast(room, msg) {
   }
 }
 
-function addBots(room, n) {
+function addBots(room, n, diff) {
   for (let i = 0; i < n; i++) {
     const id = 'b' + ++nextId;
     const s = randomSpawn();
@@ -125,6 +143,7 @@ function addBots(room, n) {
       id,
       ws: null,
       isBot: true,
+      diff: diff === 'easy' || diff === 'hard' ? diff : 'normal',
       name: 'BOT-' + (i + 1),
       x: s.x,
       y: 1.7,
@@ -156,6 +175,11 @@ function addBots(room, n) {
 
 function updateBot(bot, room, dt, now) {
   if (!bot.alive || room.matchEndsAt) return;
+  const diffCfg = {
+    easy: { err: 0.09, thinkMin: 900, thinkRnd: 1200, sm: 0.85 },
+    normal: { err: 0.05, thinkMin: 650, thinkRnd: 850, sm: 1 },
+    hard: { err: 0.025, thinkMin: 380, thinkRnd: 550, sm: 1.18 }
+  }[bot.diff || 'normal'];
   let target = null;
   let bestD = Infinity;
   for (const other of room.players.values()) {
@@ -180,16 +204,17 @@ function updateBot(bot, room, dt, now) {
   while (dYaw < -Math.PI) dYaw += Math.PI * 2;
   bot.ry += clamp(dYaw, -3.2 * dt, 3.2 * dt);
 
+  bot.sm = diffCfg.sm;
   bot.keys.w = dist > 11;
   bot.keys.s = dist < 5;
   bot.keys.a = false;
   bot.keys.d = Math.sin(now * 0.0011 + bot.strafeSeed) > 0;
 
   if (now >= (bot.nextThink || 0)) {
-    bot.nextThink = now + 650 + Math.random() * 850;
+    bot.nextThink = now + diffCfg.thinkMin + Math.random() * diffCfg.thinkRnd;
     if (dYaw > -0.22 && dYaw < 0.22 && dist < 42) {
-      let dir = normalize3([dx / dist + (Math.random() - 0.5) * 0.07, 0, dz / dist + (Math.random() - 0.5) * 0.07]);
-      if (dir && propWallDist([bot.x, bot.y, bot.z], dir, dist) >= dist - 0.2) {
+      let dir = normalize3([dx / dist + (Math.random() - 0.5) * diffCfg.err, (Math.random() - 0.5) * diffCfg.err * 0.5, dz / dist + (Math.random() - 0.5) * diffCfg.err]);
+      if (dir && propWallDist([bot.x, bot.y, bot.z], dir, dist, room.props) >= dist - 0.2) {
         handleShoot(bot, { slot: 1, origin: [round2(bot.x), round2(bot.y), round2(bot.z)], dir }, room);
       }
     }
@@ -373,7 +398,7 @@ function handleShoot(player, msg, room) {
   const hitAcc = new Map();
   const rightX = -dir[2];
   const rightZ = dir[0];
-  let wallT = propWallDist(origin, dir, RANGE);
+  let wallT = propWallDist(origin, dir, RANGE, room.props);
 
   for (let i = 0; i < pellets; i++) {
     let pd = dir;
@@ -460,11 +485,13 @@ function handleShoot(player, msg, room) {
 wss.on('connection', (ws, req) => {
   const url = new URL(req.url, 'http://localhost');
   const roomName = (url.searchParams.get('room') || 'global').replace(/[^\w-]/g, '').slice(0, 16) || 'global';
-  const room = getRoom(roomName);
+  const mapParam = parseInt(url.searchParams.get('map'), 10);
+  const room = getRoom(roomName, MAP_LAYOUTS[mapParam] || MAP_LAYOUTS[1]);
+  const diffParam = (url.searchParams.get('diff') || 'normal').toLowerCase();
   const botsParam = parseInt(url.searchParams.get('bots'), 10);
   if (Number.isFinite(botsParam) && botsParam > 0 && room.players.size <= 1 && !room.botsAdded) {
     room.botsAdded = true;
-    addBots(room, Math.min(botsParam, 6));
+    addBots(room, Math.min(botsParam, 6), diffParam);
   }
   const puParam = url.searchParams.get('putype');
   if (puParam && PICKUP_TYPES.includes(puParam) && !room.forceTypeSet) {

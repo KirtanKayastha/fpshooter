@@ -212,6 +212,11 @@
     }
     .tabRow .tn { display: flex; align-items: center; gap: 9px; }
     .tdot { width: 10px; height: 10px; border-radius: 50%; }
+    #winProgress {
+      margin: 8px 0 0 0; padding: 4px 10px; border-radius: 4px;
+      background: rgba(255, 213, 79, 0.12); color: #ffd54f;
+      font-size: 11px; letter-spacing: 1px; text-align: center;
+    }
     #killfeed {
       position: fixed; right: 12px; top: 110px; z-index: 5;
       display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
@@ -280,6 +285,7 @@
         <li><b>E</b> inventory</li>
         <li><b>TAB</b> leaderboard</li>
         <li><b>F / V</b> grenade / smoke</li>
+        <li><b>URL</b> ?room=x &middot; &bots=3 &middot; &map=2 &middot; &diff=hard</li>
         <li><b>SPACE</b> jump</li>
         <li><b>ESC</b> pause / resume</li>
       </ul>
@@ -322,6 +328,7 @@
   <div id="board">
     <h3>LEADERBOARD</h3>
     <ol id="boardList"></ol>
+    <div id="winProgress">FIRST TO 15</div>
   </div>
   <div id="killfeed"></div>
   <div id="winScreen" class="hidden">
@@ -367,21 +374,42 @@
 const ROOM = (new URLSearchParams(location.search).get('room') || 'global').replace(/[^\w-]/g, '').slice(0, 16);
 const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '?room=' + encodeURIComponent(ROOM);
 
-const MAP_PROPS = [
-  [0, 0, 6, 6, 1.1],
-  [-10, -10, 2.4, 2.4, 2.2],
-  [10, -10, 2.4, 2.4, 2.2],
-  [-10, 10, 2.4, 2.4, 2.2],
-  [10, 10, 2.4, 2.4, 2.2],
-  [0, -14, 8, 1.2, 2.4],
-  [0, 14, 8, 1.2, 2.4],
-  [-19, 0, 1.2, 9, 2.4],
-  [19, 0, 1.2, 9, 2.4],
-  [-14, -20, 2, 2, 1.1],
-  [14, -20, 2, 2, 1.1],
-  [-14, 20, 2, 2, 1.1],
-  [14, 20, 2, 2, 1.1]
-];
+const MAP_ID = parseInt(new URLSearchParams(location.search).get('map'), 10) === 2 ? 2 : 1;
+const MAP_LAYOUTS = {
+  1: [
+    [0, 0, 6, 6, 1.1],
+    [-10, -10, 2.4, 2.4, 2.2],
+    [10, -10, 2.4, 2.4, 2.2],
+    [-10, 10, 2.4, 2.4, 2.2],
+    [10, 10, 2.4, 2.4, 2.2],
+    [0, -14, 8, 1.2, 2.4],
+    [0, 14, 8, 1.2, 2.4],
+    [-19, 0, 1.2, 9, 2.4],
+    [19, 0, 1.2, 9, 2.4],
+    [-14, -20, 2, 2, 1.1],
+    [14, -20, 2, 2, 1.1],
+    [-14, 20, 2, 2, 1.1],
+    [14, 20, 2, 2, 1.1]
+  ],
+  2: [
+    [0, 0, 3, 3, 4],
+    [-12, -6, 5, 1.2, 2.4],
+    [12, 6, 5, 1.2, 2.4],
+    [-6, 12, 1.2, 5, 2.4],
+    [6, -12, 1.2, 5, 2.4],
+    [-16, -16, 3, 3, 1.1],
+    [16, -16, 3, 3, 1.1],
+    [-16, 16, 3, 3, 1.1],
+    [16, 16, 3, 3, 1.1],
+    [-20, 0, 1.2, 8, 2.2],
+    [20, 0, 1.2, 8, 2.2],
+    [0, -20, 10, 1.2, 2.2],
+    [0, 20, 10, 1.2, 2.2]
+  ]
+};
+const MAP_PROPS = MAP_LAYOUTS[MAP_ID];
+const WIN_KILLS = 15;
+
     const NET_HZ = 30;
     const INTERP_DELAY = 100;
     const GRAVITY = 30;
@@ -777,6 +805,7 @@ const MAP_PROPS = [
     const winEl = document.getElementById('winScreen');
     const winTitleEl = document.getElementById('winTitle');
     const winSubEl = document.getElementById('winSub');
+    const winProgEl = document.getElementById('winProgress');
 
     const ammo = { 1: WEAPONS[1].mag, 2: WEAPONS[2].mag, 5: WEAPONS[5].mag };
     let reloading = false;
@@ -1760,6 +1789,15 @@ const MAP_PROPS = [
 
       if (Array.isArray(board)) {
         lastBoardData = board;
+        const leader = board[0];
+        if (leader && leader.k > 0) {
+          winProgEl.textContent =
+            'FIRST TO ' + WIN_KILLS + ' - ' +
+            (leader.id === myId ? 'YOU' : 'P' + (leader.id.match(/\d+/) || ['-'])[0].replace('p', '')) +
+            ' LEADS ' + leader.k + '/' + WIN_KILLS;
+        } else {
+          winProgEl.textContent = 'FIRST TO ' + WIN_KILLS;
+        }
         const j = JSON.stringify(board);
         if (j !== lastBoardJson) {
           lastBoardJson = j;
