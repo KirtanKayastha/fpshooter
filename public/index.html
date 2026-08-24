@@ -466,7 +466,8 @@ const WIN_KILLS = 15;
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    let dprLevel = Math.min(window.devicePixelRatio || 1, 1.5);
+    renderer.setPixelRatio(dprLevel);
     document.body.appendChild(renderer.domElement);
 
     function makeCheckerTexture() {
@@ -846,7 +847,14 @@ const WIN_KILLS = 15;
     }
 
     function updateAmmoHud() {
-      for (let i = 0; i < 5; i++) ammoEls[i].textContent = [ammo[1], ammo[2], myNades, mySmokes, ammo[5]][i];
+      const vals = [ammo[1], ammo[2], myNades, mySmokes, ammo[5]];
+      const lows = [7, 1, 0, 0];
+      for (let i = 0; i < 5; i++) {
+        ammoEls[i].textContent = vals[i];
+        if (i < 2) {
+          ammoEls[i].style.color = i === 1 ? (vals[i] <= 1 ? '#ff5252' : '') : (vals[i] <= 7 ? '#ff5252' : '');
+        }
+      }
       updateSlotHud();
     }
 
@@ -2076,6 +2084,7 @@ const WIN_KILLS = 15;
           if (msg.id === myId) {
             deadInfo = null;
             respawnEl.classList.remove('on');
+            switchT = 1;
             showToast('SPAWN PROTECTION');
           }
           return;
@@ -2255,10 +2264,25 @@ const WIN_KILLS = 15;
     let lastStepPhase = 0;
     let mmFrame = 0;
     let switchT = 1;
+    let ftAvg = 16;
+    let ftFrames = 0;
 
     const domCache = { scope: false, dot: false, cross: '1', gunVis: true, cdOn: false, cdSlot: 0, sp: 5 };
     renderer.setAnimationLoop(() => {
-      const delta = Math.min(clock.getDelta(), 0.1);
+      const rawDelta = clock.getDelta();
+      const delta = Math.min(rawDelta, 0.1);
+      ftAvg += (rawDelta * 1000 - ftAvg) * 0.04;
+      ftFrames++;
+      if (ftFrames >= 120) {
+        ftFrames = 0;
+        if (ftAvg > 38 && dprLevel > 1) {
+          dprLevel = Math.max(1, dprLevel - 0.25);
+          renderer.setPixelRatio(dprLevel);
+        } else if (ftAvg < 21 && dprLevel < Math.min(window.devicePixelRatio, 1.5)) {
+          dprLevel = Math.min(Math.min(window.devicePixelRatio, 1.5), dprLevel + 0.25);
+          renderer.setPixelRatio(dprLevel);
+        }
+      }
       let isMoving = false;
       if ((controls.isLocked || invOpen) && !deadInfo) {
         dir.set(
@@ -2365,13 +2389,17 @@ const WIN_KILLS = 15;
       }
 
       const CD_IDX = { 1: 0, 2: 1, 5: 2 };
-      const cdFrac = Math.max(0, Math.min(1, (now - lastShotAt) / WEAPONS[curSlot].cd));
-      const cdPct = Math.round(cdFrac * 20) * 5;
+      const reloadingBar = reloading && !itemSel;
+      const barFrac = reloadingBar
+        ? Math.min(1, 1 - (reloadEndsAt - now) / WEAPONS[curSlot].reload)
+        : Math.max(0, Math.min(1, (now - lastShotAt) / WEAPONS[curSlot].cd));
+      const cdPct = Math.round(barFrac * 20) * 5;
       if (cdPct !== cdPctLast) {
         cdPctLast = cdPct;
-        cdFills[CD_IDX[curSlot]].style.transform = 'scaleX(' + cdFrac + ')';
+        cdFills[CD_IDX[curSlot]].style.transform = 'scaleX(' + barFrac + ')';
+        cdFills[CD_IDX[curSlot]].style.background = reloadingBar ? '#ff8a65' : '#ffd54f';
       }
-      const barOn = cdFrac < 1 && !itemSel;
+      const barOn = (barFrac < 1 && !itemSel) || reloadingBar;
       if (domCache.cdOn !== barOn || domCache.cdSlot !== curSlot) {
         domCache.cdOn = barOn;
         domCache.cdSlot = curSlot;
