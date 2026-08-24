@@ -96,14 +96,15 @@ function propWallDist(origin, dir, maxDist, props) {
   return best;
 }
 
-const PICKUP_TYPES = ['doublejump', 'grenade', 'smoke', 'health', 'speed', 'shield'];
+const PICKUP_TYPES = ['doublejump', 'grenade', 'smoke', 'health', 'speed', 'shield', 'ammo'];
 const PU_LABELS = {
   doublejump: 'DOUBLE JUMP',
   grenade: 'GRENADE',
   smoke: 'SMOKE',
   health: 'HEALTH',
   speed: 'SPEED BOOST',
-  shield: 'SHIELD'
+  shield: 'SHIELD',
+  ammo: 'AMMO REFILL'
 };
 
 const rooms = new Map();
@@ -701,6 +702,11 @@ setInterval(() => {
             else if (u.type === 'grenade') { p.nades = Math.min(2, p.nades + 1); }
             else if (u.type === 'smoke') { p.smokes = Math.min(2, p.smokes + 1); }
             else if (u.type === 'health') { p.hp = Math.min(MAX_HP, p.hp + 50); label = '+50 HEALTH'; }
+            else if (u.type === 'ammo') {
+              p.mag = { 1: WEAPONS[1].mag, 2: WEAPONS[2].mag, 5: WEAPONS[5].mag };
+              p.reload = null;
+              label = 'AMMO REFILL';
+            }
             else if (u.type === 'speed') { p.speedUntil = now + SPEED_DURATION_MS; }
             else if (u.type === 'shield') { p.shieldUntil = now + SHIELD_DURATION_MS; }
             room.broadcast({ type: 'pickup', id: uid, player: p.id, kind: label });

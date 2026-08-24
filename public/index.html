@@ -1188,7 +1188,8 @@ const WIN_KILLS = 15;
       smoke: 0xb0bec5,
       health: 0xff4d6a,
       speed: 0x69f0ae,
-      shield: 0x4fc3f7
+      shield: 0x4fc3f7,
+      ammo: 0xffd180
     };
 
     function showToast(text) {
@@ -1913,6 +1914,25 @@ const WIN_KILLS = 15;
           s1.y > EYE + 0.15,
           r.anim.crouch
         );
+        if (moved > 0.6 && !s1.dead) {
+          if (!r.anim.stepPhase) r.anim.stepPhase = 0;
+          const ph = Math.floor(r.anim.t / Math.PI);
+          if (ph !== r.anim.stepPhase) {
+            r.anim.stepPhase = ph;
+            const d = Math.hypot(r.group.position.x - camera.position.x, r.group.position.z - camera.position.z);
+            if (d < 26) {
+              playNoise({
+                dur: 0.05, f0: 560, f1: 200,
+                gain: Math.min(0.3, 2.2 / (1 + d * 0.35)),
+                pan: panFor(r.group.position)
+              });
+            }
+          }
+        }
+        if (r.wasAir && !s1.dead) {
+          playNoise({ dur: 0.09, f0: 420, f1: 150, gain: 0.18, pan: panFor(r.group.position) });
+        }
+        r.wasAir = s1.y > EYE + 0.15;
       }
     }
 
