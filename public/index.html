@@ -39,13 +39,25 @@
     #crosshair {
       position: fixed; left: 50%; top: 50%; width: 22px; height: 22px;
       transform: translate(-50%, -50%); pointer-events: none; z-index: 5;
+      --sp: 5px;
     }
-    #crosshair::before, #crosshair::after {
-      content: ""; position: absolute; background: #fff;
+    .chArm {
+      position: absolute; background: #fff;
       box-shadow: 0 0 2px rgba(0, 0, 0, 0.9);
     }
-    #crosshair::before { left: 50%; top: 0; width: 2px; height: 100%; transform: translateX(-50%); }
-    #crosshair::after { top: 50%; left: 0; width: 100%; height: 2px; transform: translateY(-50%); }
+    .chV { width: 2px; height: 7px; left: calc(50% - 1px); }
+    .chH { height: 2px; width: 7px; top: calc(50% - 1px); }
+    .t { bottom: calc(50% + var(--sp)); }
+    .b { top: calc(50% + var(--sp)); }
+    .l { right: calc(50% + var(--sp)); }
+    .r { left: calc(50% + var(--sp)); }
+    #dmgdir {
+      position: fixed; left: 50%; top: 50%; width: 130px; height: 130px;
+      margin: -65px 0 0 -65px; border-radius: 50%;
+      border-top: 4px solid rgba(255, 45, 45, 0.9);
+      opacity: 0; transition: opacity 0.35s; pointer-events: none; z-index: 4;
+    }
+    #dmgdir.on { opacity: 1; transition: none; }
     #net {
       position: fixed; left: 12px; top: 12px; z-index: 5;
       color: #ff8a80; font-size: 13px; letter-spacing: 0.5px;
@@ -120,7 +132,8 @@
       opacity: 0; transition: opacity 0.35s ease-out;
       background: radial-gradient(ellipse at center, rgba(255,0,0,0) 45%, rgba(180,0,0,0.55) 100%);
     }
-    #damage.on { opacity: 1; transition: none; }
+    #damage.on { opacity: 1 !important; transition: none; }
+    #damage.low { opacity: 0.4; }
     #hitmark {
       position: fixed; left: 50%; top: 50%; width: 26px; height: 26px;
       transform: translate(-50%, -50%) rotate(45deg);
@@ -319,7 +332,13 @@
       <div id="tabList"></div>
     </div>
   </div>
-  <div id="crosshair"></div>
+  <div id="crosshair">
+    <div class="chArm chV t"></div>
+    <div class="chArm chV b"></div>
+    <div class="chArm chH l"></div>
+    <div class="chArm chH r"></div>
+  </div>
+  <div id="dmgdir"></div>
   <div id="reddot"></div>
   <div id="hitmark"></div>
   <div id="damage"></div>
@@ -783,6 +802,11 @@ const WIN_KILLS = 15;
     const gunStatusEl = document.getElementById('gunstatus');
     const scopeEl = document.getElementById('scope');
     const crosshairEl = document.getElementById('crosshair');
+    const dmgdirEl = document.getElementById('dmgdir');
+    let spCur = 5;
+    let shake = 0;
+    let lastBeat = 0;
+    let dirTimer = 0;
     const reddotEl = document.getElementById('reddot');
     const invEl = document.getElementById('inv');
     const tabEl = document.getElementById('tabboard');
@@ -1082,6 +1106,7 @@ const WIN_KILLS = 15;
     let mySpd = 0;
     let myShd = 0;
     let mySp = false;
+    let myHp = 100;
     let jump2Used = false;
     let lastThrowAt = -Infinity;
     let buffLast = '';
@@ -1436,8 +1461,7 @@ const WIN_KILLS = 15;
       opacity: 0,
       blending: THREE.AdditiveBlending,
       depthWrite: false
-    });
-    const flashMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.3), flashMat);
+    });    const flashMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.3, 0.3), flashMat);
     flashMesh.position.set(0, 0.02, -0.68);
     flashMesh.rotation.z = Math.PI / 4;
     gunGroup.add(flashMesh);
@@ -1451,6 +1475,9 @@ const WIN_KILLS = 15;
     handItem.position.set(0.22, -0.18, -0.4);
     handItem.visible = false;
     camera.add(handItem);
+
+    const flashLight = new THREE.PointLight(0xffc06a, 0, 10);
+    scene.add(flashLight);
 
     const opticAnchor = new THREE.Group();
     opticAnchor.position.set(0, 0.075, -0.05);
@@ -1657,7 +1684,11 @@ const WIN_KILLS = 15;
         seen.add(p.id);
 
         if (p.id === myId) {
-          if (Number.isFinite(p.hp)) setHpBar(p.hp, p.alive !== false);
+          if (Number.isFinite(p.hp)) {
+            myHp = p.hp;
+            setHpBar(myHp, p.alive !== false);
+            damageEl.classList.toggle('low', myHp <= 30 && p.alive !== false);
+          }
           if (Number.isFinite(p.x) && Number.isFinite(p.z)) {
             myServerPos = { x: p.x, z: p.z };
           }
@@ -1902,7 +1933,23 @@ const WIN_KILLS = 15;
             const hp = remoteHeadPos(msg.target);
             if (hp) spawnDmgNumber(hp, msg.damage, hs);
           }
-          if (msg.target === myId) { flash(damageEl, 250); sfxHurt(); }
+          if (msg.target === myId) {
+            flash(damageEl, 250);
+            sfxHurt();
+            const atk = remotes.get(msg.attacker);
+            if (atk) {
+              const dx = atk.group.position.x - camera.position.x;
+              const dz = atk.group.position.z - camera.position.z;
+              euler.setFromQuaternion(camera.quaternion);
+              let rel = Math.atan2(-dx, -dz) - euler.y;
+              while (rel > Math.PI) rel -= Math.PI * 2;
+              while (rel < -Math.PI) rel += Math.PI * 2;
+              dmgdirEl.style.transform = 'rotate(' + (-rel * 180 / Math.PI).toFixed(1) + 'deg)';
+              dmgdirEl.classList.add('on');
+              clearTimeout(dirTimer);
+              dirTimer = setTimeout(() => dmgdirEl.classList.remove('on'), 550);
+            }
+          }
           return;
         }
 
@@ -2104,6 +2151,7 @@ const WIN_KILLS = 15;
       gunKick = 1;
       flashT = 1;
       applyRecoil();
+      flashLight.position.copy(muzzleWorldPos());
     }
 
     document.addEventListener('mousedown', e => {
@@ -2190,7 +2238,7 @@ const WIN_KILLS = 15;
     let mmFrame = 0;
     let switchT = 1;
 
-    const domCache = { scope: false, dot: false, cross: '1', gunVis: true, cdOn: false, cdSlot: 0 };
+    const domCache = { scope: false, dot: false, cross: '1', gunVis: true, cdOn: false, cdSlot: 0, sp: 5 };
     renderer.setAnimationLoop(() => {
       const delta = Math.min(clock.getDelta(), 0.1);
       let isMoving = false;
@@ -2253,6 +2301,15 @@ const WIN_KILLS = 15;
         }
       }
 
+      camera.position.set(selfPos.x, eyeY, selfPos.z);
+      if (shake > 0.001) {
+        camera.position.x += (Math.random() - 0.5) * shake * 0.25;
+        camera.position.y += (Math.random() - 0.5) * shake * 0.2;
+        shake *= Math.pow(0.002, delta);
+      } else {
+        shake = 0;
+      }
+
       if (deadInfo) {
         const remain = Math.max(0, (deadInfo.until - performance.now()) / 1000);
         const small = respawnTextEl.querySelector('small');
@@ -2305,8 +2362,6 @@ const WIN_KILLS = 15;
       }
 
       if (controls.isLocked && !deadInfo && mouseDown) tryShoot();
-
-      camera.position.set(selfPos.x, eyeY, selfPos.z);
 
       if (winInfo) {
         winSubEl.textContent = 'New round in ' + Math.max(0, Math.ceil((winInfo.until - now) / 1000));
@@ -2419,6 +2474,20 @@ const WIN_KILLS = 15;
       flashT = Math.max(0, flashT - delta * 14);
       flashMat.opacity = Math.min(1, flashT * 1.6) * (1 - adsT * 0.5);
       flashMesh.rotation.z += delta * 20;
+      flashLight.intensity = flashT * 20;
+
+      const spTarget = 5 + (isMoving ? 4 : 0) + flashT * 6 - adsT * 3;
+      spCur += (Math.max(3, spTarget) - spCur) * Math.min(1, 12 * delta);
+      const spPx = Math.round(spCur);
+      if (domCache.sp !== spPx) {
+        domCache.sp = spPx;
+        crosshairEl.style.setProperty('--sp', spPx + 'px');
+      }
+
+      if (myHp <= 30 && myHp > 0 && controls.isLocked && now - lastBeat > (myHp <= 15 ? 550 : 850)) {
+        lastBeat = now;
+        playTone({ type: 'sine', f0: 58, f1: 42, dur: 0.13, gain: 0.24 });
+      }
 
       const adsTarget = ads && !deadInfo ? 1 : 0;
       adsT += (adsTarget - adsT) * Math.min(1, 14 * delta);
