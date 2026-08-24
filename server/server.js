@@ -212,10 +212,11 @@ function updateBot(bot, room, dt, now) {
 
   if (now >= (bot.nextThink || 0)) {
     bot.nextThink = now + diffCfg.thinkMin + Math.random() * diffCfg.thinkRnd;
+    bot.weaponSlot = dist < 9 ? 5 : 1;
     if (dYaw > -0.22 && dYaw < 0.22 && dist < 42) {
       let dir = normalize3([dx / dist + (Math.random() - 0.5) * diffCfg.err, (Math.random() - 0.5) * diffCfg.err * 0.5, dz / dist + (Math.random() - 0.5) * diffCfg.err]);
       if (dir && propWallDist([bot.x, bot.y, bot.z], dir, dist, room.props) >= dist - 0.2) {
-        handleShoot(bot, { slot: 1, origin: [round2(bot.x), round2(bot.y), round2(bot.z)], dir }, room);
+        handleShoot(bot, { slot: bot.weaponSlot || 1, origin: [round2(bot.x), round2(bot.y), round2(bot.z)], dir }, room);
       }
     }
   }

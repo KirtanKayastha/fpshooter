@@ -1100,6 +1100,7 @@ const WIN_KILLS = 15;
     const smokeClouds = [];
     const fxAnims = [];
     let lastBoardData = [];
+    let leaderTagId = null;
     let djUntilMs = 0;
     let myNades = 0;
     let mySmokes = 0;
@@ -1215,6 +1216,20 @@ const WIN_KILLS = 15;
           ),
           life: 0.3 + Math.random() * 0.15
         });
+      }
+    }
+
+    function updateLeaderTags(leaderId) {
+      if (leaderTagId === leaderId) return;
+      const prev = leaderTagId;
+      leaderTagId = leaderId;
+      if (prev && prev !== myId) {
+        const pr = remotes.get(prev);
+        if (pr && pr.tag) pr.tag.userData.draw(pr.tagName);
+      }
+      if (leaderId && leaderId !== myId) {
+        const lr = remotes.get(leaderId);
+        if (lr && lr.tag) lr.tag.userData.draw('♛ ' + lr.tagName);
       }
     }
 
@@ -1821,7 +1836,9 @@ const WIN_KILLS = 15;
       if (Array.isArray(board)) {
         lastBoardData = board;
         const leader = board[0];
+        let leaderId = null;
         if (leader && leader.k > 0) {
+          leaderId = leader.id;
           winProgEl.textContent =
             'FIRST TO ' + WIN_KILLS + ' - ' +
             (leader.id === myId ? 'YOU' : 'P' + (leader.id.match(/\d+/) || ['-'])[0].replace('p', '')) +
@@ -1829,6 +1846,7 @@ const WIN_KILLS = 15;
         } else {
           winProgEl.textContent = 'FIRST TO ' + WIN_KILLS;
         }
+        updateLeaderTags(leaderId);
         const j = JSON.stringify(board);
         if (j !== lastBoardJson) {
           lastBoardJson = j;
@@ -2533,6 +2551,8 @@ const WIN_KILLS = 15;
         -0.5 + (off.z + 0.5) * adsT + gunKick * 0.06 * (1 - 0.5 * adsT)
       );
       gunGroup.rotation.x = gunKick * 0.12 * (1 - 0.7 * adsT) + lower * 0.6;
+      handItem.position.y = -0.18 - lower * 0.3;
+      handItem.rotation.x = lower * 0.5;
 
       if (recoilPitch > 0.0001) {
         const r = recoilPitch * Math.min(1, 8 * delta);
