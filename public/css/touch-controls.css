@@ -1,0 +1,256 @@
+/* TOUCH HUD CONFIG. Tune every pad's size, edge offsets and resting opacity here.
+   Positions include the safe-area gutter; stick-left/bottom locate its resting center. */
+.touch-device {
+  --tc-gutter: clamp(.5rem, 2.4vmin, 1.25rem);
+  --tc-left: calc(env(safe-area-inset-left, 0px) + var(--tc-gutter));
+  --tc-right: calc(env(safe-area-inset-right, 0px) + var(--tc-gutter));
+  --tc-top: calc(env(safe-area-inset-top, 0px) + var(--tc-gutter));
+  --tc-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--tc-gutter));
+  --tc-gap: clamp(.375rem, 1.6vmin, .75rem);
+  --tc-key-size: clamp(2.875rem, 11vmin, 4.25rem);
+  --tc-key-opacity: .86;
+  --tc-pressed-opacity: 1;
+
+  --tc-stick-size: clamp(4.75rem, 20vmin, 7.75rem);
+  --tc-thumb-size: calc(var(--tc-stick-size) * .44);
+  --tc-stick-left: calc(var(--tc-left) + clamp(4.5rem, 12vw, 8.5rem));
+  --tc-stick-bottom: calc(var(--tc-bottom) + clamp(3.5rem, 17vmin, 6.5rem));
+  --tc-stick-opacity: .52;
+  --tc-stick-live-opacity: .95;
+
+  --tc-fire-size: clamp(4rem, 16.5vmin, 6rem);
+  --tc-fire-right: calc(var(--tc-right) + clamp(.25rem, 2vmin, 1.25rem));
+  --tc-fire-bottom: calc(var(--tc-reload-bottom) + var(--tc-reload-size) + var(--tc-gap));
+  --tc-fire-opacity: .96;
+
+  --tc-ads-size: var(--tc-key-size);
+  --tc-ads-right: var(--tc-right);
+  --tc-ads-bottom: calc(var(--tc-fire-bottom) + var(--tc-fire-size) + var(--tc-gap));
+  --tc-ads-opacity: var(--tc-key-opacity);
+
+  --tc-jump-size: var(--tc-key-size);
+  --tc-jump-right: calc(var(--tc-fire-right) + var(--tc-fire-size) + var(--tc-gap));
+  --tc-jump-bottom: calc(var(--tc-fire-bottom) + var(--tc-fire-size) * .33);
+  --tc-jump-opacity: var(--tc-key-opacity);
+
+  --tc-reload-size: var(--tc-key-size);
+  --tc-reload-right: calc(var(--tc-fire-right) + (var(--tc-fire-size) - var(--tc-reload-size)) / 2);
+  --tc-reload-bottom: calc(var(--tc-bottom) + clamp(.125rem, 1.2vmin, .75rem));
+  --tc-reload-opacity: var(--tc-key-opacity);
+
+  --tc-weapon-size: var(--tc-key-size);
+  --tc-weapon-right: calc(var(--tc-jump-right) + var(--tc-weapon-size) * .22);
+  --tc-weapon-bottom: calc(var(--tc-reload-bottom) + var(--tc-gap));
+  --tc-weapon-opacity: var(--tc-key-opacity);
+
+  --tc-sprint-size: var(--tc-key-size);
+  --tc-sprint-right: calc(var(--tc-jump-right) + var(--tc-jump-size) + var(--tc-gap));
+  --tc-sprint-bottom: calc(var(--tc-jump-bottom) + var(--tc-jump-size) * .45);
+  --tc-sprint-opacity: var(--tc-key-opacity);
+
+  --tc-pause-size: clamp(2.75rem, 8vmin, 3.5rem);
+  --tc-pause-right: var(--tc-right);
+  --tc-pause-top: var(--tc-top);
+  --tc-pause-opacity: var(--tc-key-opacity);
+  --tc-hook-size: var(--tc-key-size);
+  --tc-hook-left: var(--tc-left);
+  --tc-hook-bottom: calc(var(--tc-stick-bottom) + var(--tc-stick-size) / 2 + var(--tc-gap));
+  --tc-reel-left: calc(var(--tc-hook-left) + var(--tc-hook-size) + var(--tc-gap));
+  --tc-hook-opacity: var(--tc-key-opacity);
+}
+/* End touch HUD config. */
+
+.menu-deploy { display: contents; }
+#touchControls, #rotateNotice, .touch-briefing { display: none; }
+.touch-device :is(#desktopHelp, .desktop-hint) { display: none; }
+.touch-device, .touch-device body { overflow: hidden; overscroll-behavior: none; }
+.touch-device { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+.touch-device body > canvas[data-engine], #touchControls, #touchControls button {
+  touch-action: none; user-select: none; -webkit-user-select: none;
+  -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent;
+}
+.touch-device #touchControls:not([hidden]) { display: block; position: fixed; inset: 0; z-index: 8; overflow: hidden; }
+
+#touchStick {
+  position: absolute; left: var(--tc-stick-left); top: calc(100% - var(--tc-stick-bottom));
+  width: var(--tc-stick-size); height: var(--tc-stick-size); transform: translate(-50%, -50%);
+  display: grid; place-items: center; pointer-events: none; opacity: var(--tc-stick-opacity);
+  border: 1px solid #d0e3d4; border-radius: 50%; background: #10231d82;
+  transition: opacity .15s;
+}
+#touchStick::before { content: ''; position: absolute; inset: 6%; border: 1px dashed #d4dec68c; border-radius: inherit; }
+#touchThumb {
+  width: var(--tc-thumb-size); height: var(--tc-thumb-size); display: grid; place-items: center;
+  border: 1px solid #d9e7da; border-radius: 50%; background: #425a49df; transition: transform .12s ease-out;
+}
+#touchThumb::after { content: ''; width: 18%; aspect-ratio: 1; transform: rotate(45deg); background: #edf0d8; }
+#touchStick.live { opacity: var(--tc-stick-live-opacity); border-color: var(--signal); }
+#touchStick.placed:not(.live) { opacity: 0; transition: opacity .12s ease .12s; }
+#touchStick.live #touchThumb { transition: none; border-color: #ffe1a2; background: #6d6344df; }
+
+#touchControls button {
+  position: absolute; width: var(--size); height: var(--size); opacity: var(--alpha);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .13em;
+  margin: 0; padding: 0; appearance: none; border: 1px solid #c3d2c1bd; border-radius: 20% 7%;
+  background: linear-gradient(145deg, #34463ae6, #14211ce6); color: var(--paper);
+  box-shadow: 0 1px 3px #0b170f70; font: 700 clamp(.625rem, 2.6vmin, .75rem)/1 var(--mono);
+  letter-spacing: .025em; transition: background-color .1s, color .1s, opacity .1s;
+}
+#touchControls button svg, #rotateNotice svg {
+  width: 40%; height: 40%; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linejoin: round; stroke-linecap: round; pointer-events: none;
+}
+#touchControls [data-touch="fire"] {
+  --size: var(--tc-fire-size); --alpha: var(--tc-fire-opacity);
+  right: var(--tc-fire-right); bottom: var(--tc-fire-bottom); gap: 0;
+  border: 2px solid var(--signal); border-radius: 50%; color: #ffdf90;
+  background: linear-gradient(145deg, #655432e8, #2e3122e8);
+  box-shadow: inset 0 0 0 .19rem #342f20, inset 0 0 0 calc(.19rem + 1px) #dfbd7085, 0 1px 3px #10181188;
+  font-size: clamp(.75rem, 2.8vmin, 1rem); letter-spacing: .1em;
+}
+#touchControls [data-touch="ads"] {
+  --size: var(--tc-ads-size); --alpha: var(--tc-ads-opacity);
+  right: var(--tc-ads-right); bottom: var(--tc-ads-bottom); border-radius: 50%;
+}
+#touchControls [data-touch="jump"] {
+  --size: var(--tc-jump-size); --alpha: var(--tc-jump-opacity);
+  right: var(--tc-jump-right); bottom: var(--tc-jump-bottom); border-radius: 50%;
+}
+#touchControls [data-touch="reload"] {
+  --size: var(--tc-reload-size); --alpha: var(--tc-reload-opacity);
+  right: var(--tc-reload-right); bottom: var(--tc-reload-bottom);
+}
+#touchControls [data-touch="weapon"] {
+  --size: var(--tc-weapon-size); --alpha: var(--tc-weapon-opacity);
+  right: var(--tc-weapon-right); bottom: var(--tc-weapon-bottom);
+}
+#touchControls [data-touch="sprint"] {
+  --size: var(--tc-sprint-size); --alpha: var(--tc-sprint-opacity);
+  right: var(--tc-sprint-right); bottom: var(--tc-sprint-bottom);
+}
+#touchControls [data-touch="pause"] {
+  --size: var(--tc-pause-size); --alpha: var(--tc-pause-opacity);
+  right: var(--tc-pause-right); top: var(--tc-pause-top);
+}
+#touchControls button:is(.pressed, :active, [aria-pressed="true"]) {
+  opacity: var(--tc-pressed-opacity); border-color: #ffedbb; color: var(--ink); background: var(--signal);
+  box-shadow: inset 0 0 0 2px #3c412c, 0 0 0 1px #e3c57b;
+}
+#touchControls :is([data-touch="grapple"], [data-touch="reel"]) {
+  --size: var(--tc-hook-size); --alpha: var(--tc-hook-opacity);
+  left: var(--tc-hook-left); bottom: var(--tc-hook-bottom); border-color: var(--rope-ink);
+}
+#touchControls [data-touch="reel"] { left: var(--tc-reel-left); }
+#touchControls button:focus-visible { outline: 2px solid white; outline-offset: 2px; }
+
+/* The score sits inboard of pause; health and the equipped weapon stay between the thumbs. */
+.touch-device #telemetry { top: var(--tc-top); left: var(--tc-left); padding: .15rem .35rem; gap: .4rem; }
+.touch-device #blocker:not(.hidden) ~ #telemetry { visibility: hidden; }
+.touch-device #minimap {
+  top: calc(var(--tc-top) + 1.45rem); left: var(--tc-left);
+  width: clamp(4.125rem, 19vmin, 7rem); height: clamp(4.125rem, 19vmin, 7rem); pointer-events: none;
+}
+.touch-device #puTimer { top: var(--tc-top); padding: .25rem .45rem; font-size: clamp(.625rem, 1.9vmin, .75rem); }
+.touch-device #scoreHud {
+  top: var(--tc-top); right: calc(var(--tc-pause-right) + var(--tc-pause-size) + var(--tc-gap));
+  width: clamp(7rem, 18vw, 10.5rem); gap: .25rem;
+}
+.touch-device #board { min-width: 0; width: 100%; padding: .3rem .45rem; }
+.touch-device #board h3 { margin: 0 0 .18rem; }
+.touch-device #boardList li { gap: .35rem; font-size: clamp(.6875rem, 2.3vmin, .8125rem); line-height: 1.4; }
+.touch-device #boardList li span:first-child, .touch-device .kfRow :is(.kfk, .kfv) {
+  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.touch-device #boardList li span:last-child { flex: none; font-variant-numeric: tabular-nums; }
+.touch-device #winProgress { margin-top: .25rem; padding: .18rem .25rem; font-size: .625rem; letter-spacing: 0; overflow-wrap: anywhere; }
+.touch-device #killfeed { max-width: 100%; }
+.touch-device .kfRow { max-width: 100%; gap: .25rem; padding: .15rem .4rem; font-size: .6875rem; }
+.touch-device .kfRow:nth-last-child(n+3) { display: none; }
+.touch-device #hud { width: max-content; max-width: 49vw; bottom: var(--tc-bottom); gap: .2rem; pointer-events: none; }
+.touch-device #slots { gap: .2rem; }
+.touch-device .slot { gap: .32rem; padding: .3rem .42rem; font-size: .6875rem; }
+.touch-device .slot :is(.attname, .key) { display: none; }
+.touch-device .slot .ammo { font-size: .8125rem; }
+.touch-device #hpbar { width: clamp(7rem, 20vw, 14rem); height: .875rem; }
+.touch-device #buffs, .touch-device #gunstatus {
+  position: static; width: auto; min-height: 0; max-width: 100%; order: -1; text-align: center;
+  font: bold .6875rem/1.2 var(--mono); letter-spacing: .04em; white-space: normal; overflow-wrap: anywhere;
+}
+.touch-device #buffs { order: -2; }
+.touch-device :is(#buffs, #gunstatus):empty { display: none; }
+
+@media (max-width: 55rem), (max-height: 32rem) {
+  .touch-device #hud { width: clamp(7.25rem, 20vw, 10rem); }
+  .touch-device :is(#slots, .slot.active, #hpbar) { width: 100%; }
+  .touch-device .slot.active .key { display: inline; padding: 0 .22rem; }
+  .touch-device .slot:not(.active), .touch-device #boardList li:not(:first-child):not(.me),
+  .touch-device .kfRow:not(:last-child) { display: none; }
+}
+
+/* The menu, unlike the game surface, keeps native editing, disclosure and scrolling. */
+.touch-device #blocker {
+  padding: var(--tc-top) calc(var(--tc-right) + 2vw) var(--tc-bottom) calc(var(--tc-left) + 2vw);
+  background: linear-gradient(90deg, #0d1816f7, #101d19e8 min(84%, 25rem), #0f1c1988 min(98%, 38rem), #0d191541);
+}
+.touch-device #menu {
+  width: min(23.5rem, 100%); padding: .35rem .3rem; overflow: hidden auto; overscroll-behavior: contain;
+  scrollbar-color: #819789 transparent; touch-action: pan-y;
+}
+.touch-device #mapLabel { overflow-wrap: anywhere; }
+.touch-device #nameInput { min-height: 2.75rem; font-size: 1rem; user-select: text; -webkit-user-select: text; }
+.touch-device :is(#playBtn, #practiceLink) { min-height: 2.75rem; display: inline-flex; align-items: center; }
+.touch-device .touch-briefing { display: block; min-width: 0; margin-top: 1.1rem; }
+.touch-briefing h2 {
+  margin: 0; color: var(--signal); font: bold .6875rem/1.4 var(--mono); text-transform: uppercase; letter-spacing: .12em;
+}
+.touch-gestures { display: grid; grid-template-columns: auto 1fr; gap: .35rem .65rem; margin: .55rem 0 .7rem; }
+.touch-gestures dt { padding-top: .12rem; color: #c4d8c3; font: bold .6875rem/1.4 var(--mono); text-transform: uppercase; }
+.touch-gestures dd { margin: 0; color: #e1e9df; font: .8125rem/1.4 'Segoe UI', Arial, sans-serif; }
+#menu .touch-briefing details { margin: 0; padding: 0; }
+#menu .touch-briefing summary {
+  display: flex; align-items: center; justify-content: space-between; min-height: 2.75rem;
+  padding: .35rem .12rem; list-style: none; color: var(--paper);
+}
+.touch-briefing summary::-webkit-details-marker { display: none; }
+.touch-briefing summary::after { content: '+'; color: var(--signal); font: 1.15rem/1 var(--mono); }
+.touch-briefing details[open] > summary::after { content: '\2212'; }
+#menu #touchHelp ul { grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .4rem; margin: 0 0 .8rem; }
+#touchHelp b { text-transform: uppercase; }
+.touch-preferences { padding: .2rem .15rem .45rem; accent-color: var(--signal); }
+#menu .touch-preferences label, .touch-choice { display: flex; align-items: center; justify-content: space-between; gap: .5rem; margin: 0; }
+#touchSensitivityValue { color: var(--signal); font-variant-numeric: tabular-nums; }
+#touchSensitivity { display: block; width: 100%; height: 2.75rem; margin: 0; }
+.touch-choice { min-height: 2.75rem; border-top: 1px solid #869b8d50; }
+#touchAssist { width: 1.2rem; height: 1.2rem; margin: 0 .12rem; }
+.touch-preferences :is(select, button) {
+  min-height: 2.75rem; padding: .35rem .6rem; border: 1px solid #869c8e; border-radius: 0;
+  color: var(--paper); background: #1c2b24; font: bold .8125rem var(--mono); color-scheme: dark;
+}
+#touchFullscreen { width: 100%; margin-top: .6rem; letter-spacing: .06em; text-transform: uppercase; }
+#touchFullscreen:active { color: var(--ink); background: var(--signal); }
+
+@media (orientation: landscape) and (max-height: 36rem) {
+  .touch-device #blocker { background: linear-gradient(90deg, #0d1816f7, #101e19e8 min(86%, 38rem), #101e1975); }
+  .touch-device #menu {
+    display: grid; grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr); align-items: start;
+    width: min(40rem, 100%); gap: clamp(1rem, 3.5vw, 2rem);
+  }
+  .touch-device .menu-deploy { display: block; }
+  .touch-device #menu h1 { margin: .6rem 0; font-size: clamp(2.5rem, 11vmin, 4rem); }
+  .touch-device #menu h1 span { display: inline; }
+  .touch-device #menuState { margin: .65rem 0 .2rem; }
+  .touch-device #mapLabel { margin-bottom: .6rem; }
+  .touch-device .actions { gap: .25rem .65rem; }
+  .touch-device .touch-briefing { margin: 0; padding-left: .85rem; border-left: 1px solid #90a78e70; }
+}
+@media (orientation: portrait) {
+  .touch-device #rotateNotice {
+    display: flex; align-items: center; gap: .65rem; margin: 0 0 1.1rem; padding: .6rem .75rem;
+    border-left: 2px solid var(--signal); color: #e9ecdc; background: #364331d9; font-size: .8125rem;
+  }
+  #rotateNotice strong { display: block; color: var(--signal); font: bold .8125rem/1.5 var(--mono); }
+  #rotateNotice svg { flex: none; width: 1.55rem; height: 1.55rem; color: var(--signal); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #touchStick, #touchStick.placed:not(.live), #touchThumb, #touchControls button { transition: none; }
+}

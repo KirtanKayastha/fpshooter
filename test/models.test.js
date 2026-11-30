@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const Arena = require('../public/js/arena');
+const config = require('../public/js/game-config');
 const { startServer } = require('../test-support/live-server');
 
 test('runtime models load locally, fit their budgets and match the game anchors', async t => {
@@ -21,11 +21,9 @@ test('runtime models load locally, fit their budgets and match the game anchors'
     assert.ok((doc.images || []).every(i => !i.uri && Number.isInteger(i.bufferView)));
     return doc;
   }
-  const [yard, pilot, kit] = await Promise.all([model('arena', 800 * 1024), model('trooper', 1280 * 1024), model('weapons', 100 * 1024)]);
-  assert.equal(yard.nodes.find(n => n.name === 'Yard').extras.half, Arena.HALF);
-  for (const [id, props] of Object.entries(Arena.MAP_LAYOUTS)) {
-    assert.deepEqual(yard.nodes.find(n => n.name === `Layout${id}`).extras.layout, props);
-  }
+  const [level, pilot, kit] = await Promise.all([model('arena', 1200 * 1024), model('trooper', 1280 * 1024), model('weapons', 100 * 1024)]);
+  assert.equal(config.arenaUrl, '/models/arena.glb');
+  assert.equal(level.asset.extras.metersPerBlenderUnit, 3);
   for (const name of ['Rifle', 'SniperRifle', 'Shotgun']) {
     const body = kit.nodes.find(n => n.name === name);
     for (const anchor of [body.extras.mount, body.extras.muzzle]) {

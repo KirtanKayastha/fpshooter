@@ -2,13 +2,16 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { connect, point, startServer } = require('../test-support/live-server');
+const { connect, startServer } = require('../test-support/live-server');
 
 test('a full rifle magazine is followed by a reload gap', { timeout: 15000 }, async t => {
-  const host = await startServer(t, [...point(8, -24), 0]);
+  const host = await startServer(t, [[-3.9, 21, 3.15]]);
   const client = connect(t, host);
-  const { id, x, z } = await client.next('init');
-  const shot = { type: 'shoot', slot: 1, origin: [x, 1.7, z], dir: [0, 0, -1] };
+  const { id, feetY } = await client.next('init');
+  const { players } = await client.next('snapshot');
+  const self = players.find(p => p.id === id);
+  assert.ok(Math.abs(self.feetY - feetY) <= 0.02, 'initial snapshot should stand at spawn height');
+  const shot = { type: 'shoot', slot: 1, dir: [0, 0, -1] };
   const timer = setInterval(() => client.send(shot), 130);
   t.after(() => clearInterval(timer));
 
@@ -17,6 +20,7 @@ test('a full rifle magazine is followed by a reload gap', { timeout: 15000 }, as
     const msg = await client.next('shot');
     assert.equal(msg.by, id);
     assert.equal(msg.slot, 1);
+    assert.deepEqual(msg.start, [self.x, self.y, self.z], 'stationary shots must start at the reported eye');
     times.push(performance.now());
   }
   const cadence = times[29] - times[28];

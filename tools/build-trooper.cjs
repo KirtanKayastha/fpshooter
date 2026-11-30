@@ -255,10 +255,19 @@ async function convert(tmp) {
   // Only the index stream differs. A separate non-default scene keeps it out of ordinary GLB renders.
   const distance = doc.createPrimitive().setIndices(acc('SCALAR', new Uint16Array(far))).setAttribute('POSITION', prim.getAttribute('POSITION'));
   doc.createScene('Distance indices').addChild(doc.createNode('Distant').setMesh(doc.createMesh('Distance tier').addPrimitive(distance)));
-  scene.setExtras({ source: 'teci_pilot.obj', originalTriangles: indices.length / 3 });
+  const ys = stance.filter((_, i) => i % 3 === 1), sole = Math.min(...ys), sourceHeight = Math.max(...ys) - sole;
+  const height = 1.8, scale = height / sourceHeight;
+  for (let i = 0; i < positions.length; i++) positions[i] = (positions[i] - (i % 3 === 1 ? sole : 0)) * scale;
+  for (const { node } of joints) node.setTranslation(node.getTranslation().map((n, i) => (n - (node === pelvis.node && i === 1 ? sole : 0)) * scale));
+  skin.getInverseBindMatrices().setArray(new Float32Array(joints.flatMap(({ pos }) =>
+    new Matrix4().makeTranslation(-pos.x * scale, -(pos.y - sole) * scale, -pos.z * scale).toArray())));
+  // Preserve the authored grip frame, including the first-person sleeves baked relative to this socket.
+  socket.setTranslation(socket.getTranslation().map(n => n * scale)).setScale([scale, scale, scale]);
+  scene.setExtras({ source: 'teci_pilot.obj', sourceClips: [], originalTriangles: indices.length / 3, standingHeight: height });
   const output = path.join(root, 'public/models/trooper.glb');
   fs.mkdirSync(path.dirname(output), { recursive: true });
   await new NodeIO().write(output, doc);
+  console.log(`Nested OBJ clips: []; embedded GLB clips: ${JSON.stringify(doc.getRoot().listAnimations().map(a => a.getName()))}; standing height ${sourceHeight.toFixed(6)} -> ${height.toFixed(6)} m`);
   console.log(`${verts.length} OBJ positions, ${indices.length / 3} triangles -> ${count} vertices, ${idx.length / 3} near / ${far.length / 3} far triangles, ${joints.length} joints, one draw/actor, ${fs.statSync(output).size} bytes`);
 }
 

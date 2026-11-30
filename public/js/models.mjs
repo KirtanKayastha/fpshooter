@@ -6,8 +6,20 @@ const models = new Map();
 
 // Cache the in-flight parse as well as the result. Instances share geometry and textures.
 export function loadModel(url) {
-  if (!models.has(url)) models.set(url, loader.loadAsync(url));
+  if (!models.has(url)) models.set(url, loader.loadAsync(url).then(gltf => {
+    console.info(`[animations] ${url} embedded clips:`, gltf.animations.map(clip => clip.name));
+    return gltf;
+  }));
   return models.get(url);
+}
+
+// Rendering and collision consume the same bytes, origin, and scale.
+export async function loadArena(url) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+  const bytes = await response.arrayBuffer();
+  const { scene } = await loader.parseAsync(bytes, new URL('.', response.url).href);
+  return { scene, world: globalThis.MeshWorld.fromGLB(bytes) };
 }
 
 // Bake the pilot's already-posed sleeves and gloves once. No second animated skeleton in first person.

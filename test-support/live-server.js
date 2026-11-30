@@ -2,24 +2,32 @@
 
 const cluster = require('node:cluster');
 const { on, once } = require('node:events');
+const assert = require('node:assert/strict');
 const WebSocket = require('ws');
 
 if (require.main === module) {
+  const { spawns, draw } = JSON.parse(process.argv[2]);
+  if (spawns.length) {
+    const Arena = require('../public/js/arena');
+    const spawnPoint = Arena.spawnPoint;
+    Arena.spawnPoint = world => {
+      if (!spawns.length) return spawnPoint(world);
+      const [x, z, expectedY] = spawns.shift();
+      const feetY = Arena.supportHeight(x, z, expectedY, world);
+      assert.ok(feetY !== null && Math.abs(feetY - expectedY) < 0.02 && Arena.canStand(x, z, feetY, world),
+        `fixture has no standing clearance or support at (${x}, ${expectedY}, ${z})`);
+      return { x, z, feetY };
+    };
+  }
   require('../server/server');
-  // Set the fixture draws after dependencies load, before the first connection.
-  const draws = JSON.parse(process.argv[2]);
-  Math.random = () => draws.shift() ?? 0.875;
+  // Choose a pickup kind, not its position, without adding a server option.
+  if (draw !== undefined) Math.random = () => draw;
 }
 
-function point(x, z) {
-  // The spawn sampler maps each draw to [-26, 26].
-  return [(x + 26) / 52, (z + 26) / 52];
-}
-
-async function startServer(t, draws) {
+async function startServer(t, spawns = [], draw) {
   // A cluster worker reports its actual listening port without changing the server.
   cluster.setupPrimary({
-    exec: __filename, args: [JSON.stringify(draws)], execArgv: [],
+    exec: __filename, args: [JSON.stringify({ spawns, draw })], execArgv: [],
     stdio: ['ignore', 'ignore', 'inherit', 'ipc']
   });
   const worker = cluster.fork({ PORT: '0' });
@@ -54,4 +62,4 @@ function connect(t, host, query = {}) {
   };
 }
 
-module.exports = { connect, point, startServer };
+module.exports = { connect, startServer };
