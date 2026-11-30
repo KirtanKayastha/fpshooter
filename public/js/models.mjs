@@ -15,9 +15,66 @@ export function loadModel(url) {
   return models.get(url);
 }
 
-export async function loadArena(url) {
-  const { scene } = await loadModel(url);
-  return { scene, world: globalThis.MeshWorld.fromScene(scene) };
+// Maps have a shorter lifetime than player/weapon templates. Never put them in the shared model cache.
+export function disposeScene(root) {
+  const geometries = new Set(), materials = new Set(), textures = new Set(), images = new Set();
+  root.removeFromParent();
+  root.traverse(o => {
+    if (o.isInstancedMesh) o.dispose();
+    if (o.isMesh) geometries.add(o.geometry);
+    for (const mat of [].concat(o.material || [])) materials.add(mat);
+  });
+  for (const mat of materials) {
+    for (const value of Object.values(mat)) if (value?.isTexture) textures.add(value);
+    mat.dispose();
+  }
+  for (const t of textures) { images.add(t.source.data); t.dispose(); }
+  for (const image of images) image?.close?.();
+  for (const g of geometries) g.dispose();
+}
+
+export const mapVisual = (map, quality) => quality === 'low' && map.mobileModel ? map.mobileModel : map.model;
+
+export async function loadMap(map, quality, signal, progress, existingWorld = null) {
+  const url = mapVisual(map, quality), separate = !existingWorld && url !== map.collider;
+  // The visual usually accounts for almost all transfer time; reserve the final portion for collision.
+  async function read(path, label, start, end) {
+    progress(start, label);
+    const response = await fetch(path, { signal });
+    if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+    const length = Number(response.headers.get('Content-Length'));
+    let buffer;
+    if (length && response.body && !response.headers.get('Content-Encoding')) {
+      const reader = response.body.getReader(), bytes = new Uint8Array(length);
+      let received = 0;
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        bytes.set(value, received); received += value.length;
+        progress(start + (end - start) * 0.9 * received / length, label);
+      }
+      if (received !== length) throw new Error(`Incomplete download: ${path}`);
+      buffer = bytes.buffer;
+    } else {
+      progress(null, label);
+      buffer = await response.arrayBuffer();
+    }
+    progress(start + (end - start) * 0.9, `Decoding ${label.toLowerCase()}`);
+    const { scene } = await loader.parseAsync(buffer, new URL('.', response.url).href);
+    if (signal.aborted) { disposeScene(scene); signal.throwIfAborted(); }
+    return scene;
+  }
+  const scene = await read(url, map.name, 2, separate ? 84 : 94);
+  let collider;
+  try {
+    if (separate) collider = await read(map.collider, 'Collision mesh', 84, 94);
+    const world = existingWorld || globalThis.MeshWorld.fromScene(collider || scene);
+    world.spawnPoints = map.spawns;
+    if (map.spawns.length && !existingWorld) globalThis.Arena.spawnPoints(world);
+    progress(96, 'Preparing the map');
+    return { map, scene, world, url };
+  } catch (err) { disposeScene(scene); throw err; }
+  finally { if (collider) disposeScene(collider); }
 }
 
 // Bake the pilot's already-posed sleeves and gloves once. No second animated skeleton in first person.

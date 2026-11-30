@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-map-phase="select">
 <head>
   <meta charset="UTF-8">
   <meta id="gameViewport" name="viewport" content="width=device-width, initial-scale=1.0"
@@ -313,25 +313,53 @@
     }
   </style>
   <link rel="stylesheet" href="/css/touch-controls.css">
+  <link rel="stylesheet" href="/css/map-selection.css">
 </head>
 <body>
   <div id="booterr"></div>
   <div id="blocker">
-    <div id="menu">
+    <main id="menu" aria-labelledby="menuTitle">
       <aside id="rotateNotice" aria-label="Screen orientation">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9a8 8 0 0 1 13-3m0-4v4h-4"/><rect x="6" y="11" width="14" height="9" rx="1.5"/></svg>
-        <span><strong>Rotate your phone</strong>Play the arena in landscape.</span>
+        <span><strong>Rotate your phone</strong>Play in landscape.</span>
       </aside>
       <div class="menu-deploy">
-        <p class="eyebrow">Free-for-all / First to 15</p>
-        <h1>FPS <span>ARENA</span></h1>
-        <p id="menuState">Loading arena...</p>
-        <span id="mapLabel">Connecting to room</span>
-        <label for="nameInput">Callsign</label>
-        <input id="nameInput" maxlength="16" placeholder="Player name" autocomplete="off" spellcheck="false">
-        <div class="actions">
-          <button type="button" id="playBtn" disabled>PLAY</button>
-          <a id="practiceLink" href="?bots=3">Practice vs 3 bots</a>
+        <header class="menu-heading">
+          <p class="eyebrow">Free-for-all / First to 15</p>
+          <h1 id="menuTitle">FPS <span>ARENA</span></h1>
+          <p id="menuState">Deployment briefing</p>
+          <span id="mapLabel">Choose your map, then press Play.</span>
+        </header>
+        <div class="menu-console">
+          <p id="mapNotice" role="alert" aria-atomic="true"></p>
+          <fieldset id="mapPicker">
+            <legend>Map selection</legend>
+            <div id="mapCards"></div>
+            <p id="mapCredit"></p>
+          </fieldset>
+          <section id="mapLoading" aria-labelledby="mapLoadingTitle" tabindex="-1">
+            <h2 id="mapLoadingTitle">Loading map</h2>
+            <progress id="mapProgress" max="100" aria-labelledby="mapLoadingTitle" aria-describedby="mapLoadStatus"></progress>
+            <p id="mapLoadStatus" role="status" aria-atomic="true">Preparing map...</p>
+            <button type="button" id="cancelMapLoad" class="map-change">Back to maps</button>
+          </section>
+          <div class="map-fields">
+            <div>
+              <label for="nameInput">Callsign</label>
+              <input id="nameInput" maxlength="16" placeholder="Player name" autocomplete="off" spellcheck="false">
+            </div>
+            <div>
+              <label for="mapQuality">Graphics quality</label>
+              <select id="mapQuality">
+                <option value="low" selected>Low</option><option value="medium">Medium</option><option value="high">High</option>
+              </select>
+            </div>
+          </div>
+          <div class="actions">
+            <button type="button" id="playBtn" disabled>PLAY</button>
+            <button type="button" id="changeMapPause" class="map-change">Change map</button>
+            <a id="practiceLink" href="?bots=3">Practice vs 3 bots</a>
+          </div>
         </div>
       </div>
       <details id="desktopHelp"><summary>Field controls</summary><ul>
@@ -370,7 +398,7 @@
           </div>
         </details>
       </section>
-    </div>
+    </main>
   </div>
   <div id="inv" class="hidden">
     <div id="invPanel">
@@ -421,8 +449,10 @@
     </div>
     <div id="killfeed"></div>
   </div>
-  <div id="winScreen" class="hidden">
-    <div><h1 id="winTitle">VICTORY</h1><p id="winSub"></p></div>
+  <div id="winScreen" class="hidden" role="region" aria-labelledby="winTitle" aria-describedby="winSub">
+    <div><h1 id="winTitle">VICTORY</h1><p id="winSub"></p>
+      <button type="button" id="changeMapWin" class="map-change">Change map</button>
+    </div>
   </div>
   <div id="telemetry"><span id="net">Connecting</span><span id="frameRate">-- FPS</span></div>
   <canvas id="minimap" width="140" height="140"></canvas>
@@ -474,6 +504,7 @@
     </button>
   </div>
 
+  <script src="/js/maps.js"></script>
   <script src="/js/game-config.js"></script>
   <script src="/js/mesh-world.js"></script>
   <script src="/js/arena.js"></script>
@@ -491,7 +522,8 @@
   <script type="module">
     import * as THREE from 'three';
     import { clone as cloneSkeleton } from 'three/addons/utils/SkeletonUtils.js';
-    import { loadArena, loadModel, makeViewArms } from '/js/models.mjs';
+    import { disposeScene, loadMap, loadModel, makeViewArms, mapVisual } from '/js/models.mjs';
+    import { lightMap } from '/js/map-lighting.mjs';
     import { createWeaponAnimator } from '/js/weapon-animation.mjs';
     import { createClipLibrary, createCharacterAnimator, loadOptionalMixamo } from '/js/character-animation.mjs';
     import { createTouchInput } from '/js/touch-input.mjs';
@@ -505,8 +537,12 @@
     for (const key of ['room', 'bots', 'diff', 'putype']) {
       if (params.has(key)) roomOptions.set(key, params.get(key));
     }
-    const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/?' + roomOptions;
-    let arenaWorld;
+    const defaultMap = GameMaps.list[0];
+    let remembered;
+    try { remembered = localStorage.getItem('fps.map'); } catch {}
+    let selectedMap = GameMaps.get(params.get('map')) || GameMaps.get(remembered) || defaultMap;
+    let arenaWorld, activeMap, removeLights, mapRequest, reconnectTimer, wantEnter = false, leftRoomMap;
+    let phase = 'select';
     const WIN_KILLS = 15;
 
     const NET_HZ = 30;
@@ -549,14 +585,14 @@
     const touchCapable = 'ontouchstart' in window || coarse.matches;
     let touchMode = touchCapable && (coarse.matches || !matchMedia('(pointer: fine)').matches);
     let touchPlaying = false, startOnLandscape = false, touchInput;
-    const settings = readTouchSettings();
+    const settings = readTouchSettings(touchMode ? 'low' : 'high');
     const viewport = document.querySelector('meta[name="viewport"]');
     const desktopViewport = viewport.content;
     const viewInput = createViewInput(camera);
     let lookGain = 1;
     const renderer = new THREE.WebGLRenderer({ antialias: !touchMode, powerPreference: 'high-performance' });
     function maxPixelRatio() {
-      const profile = touchMode ? profiles[settings.quality] : profiles.high;
+      const profile = profiles[settings.quality];
       return Math.min(window.devicePixelRatio || 1, profile.dpr, Math.sqrt(profile.pixels / (innerWidth * innerHeight)));
     }
     let dprLevel = maxPixelRatio();
@@ -564,29 +600,65 @@
     renderer.setSize(window.innerWidth, window.innerHeight);
     document.body.appendChild(renderer.domElement);
 
-    scene.background = new THREE.Color(0xb6cbd3);
-    scene.fog = new THREE.Fog(scene.background, 60, 125);
-
-    scene.add(new THREE.HemisphereLight(0xe0efff, 0xb09b86, 1.5));
-    const sun = new THREE.DirectionalLight(0xffe5c8, 2.2);
-    sun.position.set(-30, 48, 24);
-    scene.add(sun);
+    scene.background = new THREE.Color(0x142626);
 
     const blocker = document.getElementById('blocker');
     const playBtn = document.getElementById('playBtn');
     const menuState = document.getElementById('menuState');
     const mapLabel = document.getElementById('mapLabel');
     const practiceLink = document.getElementById('practiceLink');
+    const mapCards = document.getElementById('mapCards'), mapNotice = document.getElementById('mapNotice');
+    const mapQuality = document.getElementById('mapQuality'), touchQuality = document.getElementById('touchQuality');
+    const mapProgress = document.getElementById('mapProgress'), mapLoadStatus = document.getElementById('mapLoadStatus');
     const practice = new URLSearchParams({ room: 'drill-' + Math.random().toString(36).slice(2, 10), bots: '3', diff: 'normal' });
     let lastUnlockAt = 0;
+
+    function setPhase(next) {
+      phase = document.documentElement.dataset.mapPhase = next;
+      playBtn.disabled = next === 'loading';
+      mapQuality.disabled = touchQuality.disabled = next === 'loading';
+      playBtn.textContent = next === 'paused' && camera.visible ? 'RESUME' : 'PLAY';
+    }
+
+    function loadProgress(value, label) {
+      if (value == null) mapProgress.removeAttribute('value'); else mapProgress.value = value;
+      if (mapLoadStatus.textContent !== label) mapLoadStatus.textContent = label;
+    }
+
+    function selectMap(map, remember) {
+      selectedMap = map;
+      for (const input of mapCards.querySelectorAll('input')) input.checked = input.value === map.id;
+      mapLabel.textContent = map.name;
+      const credit = document.getElementById('mapCredit');
+      credit.replaceChildren();
+      if (map.credit) {
+        const link = document.createElement('a'); link.href = map.source; link.textContent = map.credit;
+        link.target = '_blank'; link.rel = 'noopener noreferrer'; credit.append(link);
+      }
+      if (remember) {
+        try { localStorage.setItem('fps.map', map.id); } catch {}
+        const url = new URL(location.href);
+        if (url.searchParams.has('map')) { url.searchParams.set('map', map.id); history.replaceState(null, '', url); }
+      }
+      practice.set('map', map.id); practiceLink.href = '?' + practice;
+    }
+
+    for (const map of GameMaps.list) {
+      const card = document.createElement('label'), input = document.createElement('input'), img = document.createElement('img');
+      const copy = document.createElement('span'), title = document.createElement('strong'), blurb = document.createElement('small');
+      card.className = 'map-card'; input.type = 'radio'; input.name = 'map'; input.value = map.id;
+      img.src = map.thumbnail; img.alt = ''; copy.className = 'map-copy'; title.textContent = map.name; blurb.textContent = map.description;
+      copy.append(title, blurb); card.append(input, img, copy); mapCards.append(card);
+      input.addEventListener('change', () => { if (input.checked) selectMap(map, true); });
+    }
+    selectMap(selectedMap, false);
 
     function applyProfile() {
       document.documentElement.classList.toggle('touch-device', touchMode);
       viewport.content = touchMode ? viewport.dataset.touchContent : desktopViewport;
       dprLevel = maxPixelRatio();
       if (renderer.getPixelRatio() !== dprLevel) renderer.setPixelRatio(dprLevel);
-      // One forward render pass, with no shadow maps or postprocessing on mobile.
-      if (touchMode) renderer.shadowMap.enabled = false;
+      mapQuality.value = touchQuality.value = settings.quality;
       const bots = touchMode ? profiles[settings.quality].practiceBots : 3;
       practice.set('bots', String(bots));
       practiceLink.href = '?' + practice;
@@ -633,19 +705,29 @@
     }
 
     function tryLock() {
-      if (!arenaWorld || !myId || invOpen) return;
+      if (phase === 'loading' || invOpen || winInfo) return;
       initAudio();
       const ni = document.getElementById('nameInput');
       myName = ((ni && ni.value) || '').replace(/[^\w\- ']/g, '').trim().slice(0, 16);
-      if (ws && ws.readyState === WebSocket.OPEN && myName) {
+      wantEnter = true;
+      if (phase === 'select') {
+        mapNotice.textContent = '';
+        const options = new URLSearchParams(roomOptions);
+        if (leftRoomMap && leftRoomMap !== selectedMap.id) {
+          options.delete('room'); roomOptions.delete('room');
+          const url = new URL(location.href); url.searchParams.delete('room'); history.replaceState(null, '', url);
+        }
+        connect(selectedMap, options);
+      } else if (!arenaWorld || !myId) return;
+      if (ws && myId && ws.readyState === WebSocket.OPEN && myName) {
         ws.send(JSON.stringify({ type: 'name', name: myName }));
       }
       if (touchMode) {
         enterGameFullscreen(); // Best effort; mobile play never requires fullscreen or pointer lock.
         if (portrait.matches) {
           startOnLandscape = true;
-          menuState.textContent = 'Ready. Rotate your phone to play.';
-        } else startTouchPlay();
+          if (myId) menuState.textContent = 'Ready. Rotate your phone to play.';
+        } else if (myId) startTouchPlay();
         return;
       }
       // On desktop fullscreen consumes the click's activation; request pointer lock first.
@@ -691,16 +773,19 @@
       }
     });
 
+    let sleevesRequested = false;
     function enterPlay() {
-      if (!camera.visible) {
+      if (!arenaWorld || !myId || winInfo) return;
+      if (!sleevesRequested) {
+        sleevesRequested = true;
         loadModel('/models/trooper.glb').then(({ scene: pilot }) => gunAttachments.add(makeViewArms(pilot)))
           .catch(err => console.warn('First-person sleeves unavailable.', err));
       }
       camera.visible = true;
+      setPhase('playing');
       requestViewWeapon(curSlot);
       blocker.classList.add('hidden');
       menuState.textContent = 'Paused';
-      playBtn.textContent = 'RESUME';
       touchInput?.setActive(touchMode && touchPlaying);
     }
     function leavePlay() {
@@ -708,6 +793,8 @@
       startOnLandscape = touchPlaying = false;
       touchInput?.setActive(false);
       clearInput();
+      wantEnter = false;
+      if (phase === 'playing') setPhase('paused');
       if (!touchMode) exitGameFullscreen();
       tabEl.classList.add('hidden');
       if (invOpen) {
@@ -718,7 +805,7 @@
       }
     }
 
-    function isPlaying() { return touchMode ? touchPlaying : document.pointerLockElement === document.body; }
+    function isPlaying() { return phase === 'playing' && (touchMode ? touchPlaying : document.pointerLockElement === document.body); }
     function startTouchPlay() {
       startOnLandscape = false;
       if (!myId || !arenaWorld || invOpen || document.hidden) return;
@@ -731,7 +818,9 @@
     }
     document.addEventListener('pointerlockchange', () => {
       if (touchMode) return;
-      if (isPlaying()) enterPlay(); else leavePlay();
+      if (document.pointerLockElement === document.body) {
+        if (myId && phase === 'paused') enterPlay();
+      } else if (phase === 'playing' || phase === 'loading') leavePlay();
     });
     document.addEventListener('mousemove', e => {
       if (!touchMode && document.pointerLockElement === document.body) {
@@ -746,9 +835,9 @@
     });
 
     function lockFailed() {
-      if (touchMode) return;
+      if (touchMode || phase === 'select') return;
       if (!invOpen) blocker.classList.remove('hidden');
-      menuState.textContent = 'Click again to play';
+      if (phase !== 'loading') menuState.textContent = 'Map ready. Click Play to enter.';
     }
     document.addEventListener('pointerlockerror', lockFailed);
 
@@ -807,7 +896,7 @@
       if (action === 'fire') hookPending = true;
     }
     function canMove() {
-      return isPlaying() && !invOpen && !deadInfo && !winInfo;
+      return !!myId && !!arenaWorld && isPlaying() && !invOpen && !deadInfo && !winInfo;
     }
 
     function clearInput() {
@@ -2000,29 +2089,72 @@
       }
     }
 
-    function connect() {
-      ws = new WebSocket(WS_URL);
+    function connect(requestedMap, options, retry = 0) {
+      clearTimeout(reconnectTimer);
+      setPhase('loading'); blocker.classList.remove('hidden');
+      menuState.textContent = 'Joining match';
+      loadProgress(null, 'Confirming the room map');
+      const query = new URLSearchParams(options);
+      query.set('map', requestedMap.id); query.set('defer', '1');
+      const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/?' + query);
+      ws = socket;
+      const controller = mapRequest = new AbortController();
+      let offeredMap;
+      function failedMap(map, reason) {
+        leaveRoom();
+        if (map === defaultMap) { showPicker(`${defaultMap.name} could not load: ${reason}. Select a map and retry.`); return; }
+        mapNotice.textContent = `${map?.name || 'The room map'} could not load (${reason}). Joining a public ${defaultMap.name} match instead.`;
+        const fallback = new URLSearchParams(options); fallback.delete('room');
+        connect(defaultMap, fallback);
+      }
 
-      ws.addEventListener('open', () => {
+      socket.addEventListener('open', () => {
+        if (ws !== socket) return;
         netEl.textContent = 'Connected';
         netEl.classList.add('on');
-        if (myName) ws.send(JSON.stringify({ type: 'name', name: myName }));
       });
 
-      ws.addEventListener('message', ev => {
+      socket.addEventListener('message', async ev => {
+        if (ws !== socket) return;
         let msg;
         try { msg = JSON.parse(ev.data); } catch { return; }
         if (!msg || typeof msg !== 'object') return;
 
-        if (msg.type === 'init' && msg.id) {
-          myId = msg.id;
-          const room = (params.get('room') || 'global').replace(/[^\w-]/g, '').slice(0, 16) || 'global';
-          mapLabel.textContent = 'ResoForge TDM / Room: ' + room;
-          menuState.textContent = 'Enter the arena';
-          playBtn.disabled = false;
-          placeLocalPlayer(msg);
+        if (msg.type === 'map' && !offeredMap) {
+          const map = offeredMap = GameMaps.get(msg.mapId);
+          if (!map) { failedMap(requestedMap, 'unknown room map'); return; }
+          mapLabel.textContent = `${map.name} / Room: ${msg.room}`;
+          if (msg.warning || map !== requestedMap) mapNotice.textContent = msg.warning || `This room is playing ${map.name}.`;
+          if (msg.warning) { wantEnter = false; if (document.pointerLockElement) document.exitPointerLock(); }
+          try {
+            const asset = await loadMap(map, settings.quality, controller.signal, loadProgress);
+            if (ws !== socket) { disposeScene(asset.scene); return; }
+            mountMap(asset);
+            loadProgress(99, 'Waiting for spawn');
+            socket.send(JSON.stringify({ type: 'ready', mapId: map.id }));
+          } catch (err) {
+            if (ws !== socket) return;
+            failedMap(map, err.message);
+          }
           return;
         }
+
+        if (msg.type === 'init' && msg.id) {
+          if (!activeMap || msg.mapId !== activeMap.map.id) { socket.close(4001, 'Room map mismatch'); return; }
+          myId = msg.id;
+          loadProgress(100, 'Map ready');
+          setPhase('paused');
+          menuState.textContent = 'Map ready. Press Play to enter.';
+          placeLocalPlayer(msg);
+          if (myName) socket.send(JSON.stringify({ type: 'name', name: myName }));
+          if (wantEnter && !document.hidden) {
+            if (touchMode && portrait.matches) { startOnLandscape = true; menuState.textContent = 'Ready. Rotate your phone to play.'; }
+            else if (touchMode) startTouchPlay();
+            else if (document.pointerLockElement === document.body) enterPlay();
+          }
+          return;
+        }
+        if (!myId) return;
 
         if (msg.type === 'snapshot' && Array.isArray(msg.players)) {
           applySnapshotPlayers(msg.players, msg.board, msg.powerups);
@@ -2216,7 +2348,7 @@
             (msg.winner === myId ? (myName || 'You') : displayName(msg.winner)).toUpperCase() + ' WINS';
           winSubEl.textContent = 'New round in 6';
           winInfo = { until: performance.now() + 6000 };
-          if (touchPlaying) clearInput();
+          if (isPlaying()) pauseGame();
           winEl.classList.remove('hidden');
           return;
         }
@@ -2235,19 +2367,14 @@
         }
       });
 
-      ws.addEventListener('close', () => {
-        ropeFX.clear(); selfPos.hook = null; hookPending = false; aimActors = [];
-        if (touchPlaying) leavePlay();
-        netEl.textContent = 'Disconnected';
-        netEl.classList.remove('on');
-        myId = null;
-        playBtn.disabled = true;
-        deadInfo = null;
-        winInfo = null;
-        winEl.classList.add('hidden');
-        respawnEl.classList.remove('on');
-        for (const id of [...remotes.keys()]) removeRemote(id);
-        setTimeout(connect, 2000);
+      socket.addEventListener('close', ev => {
+        if (ws !== socket) return;
+        if (ev.code === 1008 && !myId && ev.reason.includes('timed out')) { failedMap(offeredMap || requestedMap, ev.reason); return; }
+        leaveRoom();
+        if (ev.code === 1006 && retry < 2) {
+          setPhase('loading'); loadProgress(null, 'Connection lost. Reconnecting...');
+          reconnectTimer = setTimeout(() => connect(requestedMap, options, retry + 1), 1500);
+        } else showPicker(`Unable to join: ${ev.reason || 'server disconnected'}. Select a map and retry.`);
       });
     }
 
@@ -2262,7 +2389,7 @@
     }
 
     function sendInput() {
-      if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      if (!myId || !ws || ws.readyState !== WebSocket.OPEN) return;
       const active = canMove();
       const movement = readMovement(active);
       euler.setFromQuaternion(camera.quaternion);
@@ -2401,24 +2528,16 @@
       const slider = document.getElementById('touchSensitivity');
       const value = document.getElementById('touchSensitivityValue');
       const assist = document.getElementById('touchAssist');
-      const quality = document.getElementById('touchQuality');
       const full = document.getElementById('touchFullscreen');
       slider.value = settings.sensitivity;
       value.textContent = settings.sensitivity.toFixed(1) + 'x';
       assist.checked = settings.assist;
-      quality.value = settings.quality;
       slider.addEventListener('input', () => {
         settings.sensitivity = slider.valueAsNumber;
         value.textContent = settings.sensitivity.toFixed(1) + 'x';
         saveTouchSettings(settings);
       });
       assist.addEventListener('change', () => { settings.assist = assist.checked; saveTouchSettings(settings); });
-      quality.addEventListener('change', () => {
-        settings.quality = quality.value;
-        saveTouchSettings(settings);
-        applyProfile();
-        fastSeconds = 0;
-      });
       full.disabled = !(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
       if (full.disabled) full.textContent = 'Fullscreen unavailable';
       full.addEventListener('click', () => {
@@ -2483,19 +2602,24 @@
     const mapPlan = document.createElement('canvas');
     mapPlan.width = mapPlan.height = 140;
     let mapScale, mapX, mapZ;
-    loadArena(GameConfig.arenaUrl).then(({ scene: asset, world }) => {
-      scene.add(asset);
-      const box = new THREE.Box3().setFromObject(asset, true);
+    function mountMap(asset) {
+      const old = activeMap;
+      removeLights?.();
+      if (old) disposeScene(old.scene);
+      activeMap = asset; arenaWorld = asset.world;
+      scene.add(asset.scene);
+      removeLights = lightMap(scene, renderer, asset.map, asset.scene, settings.quality);
+      const world = asset.world;
+      if (world === old?.world) return;
+      const box = new THREE.Box3(new THREE.Vector3(...world.bounds.min), new THREE.Vector3(...world.bounds.max));
       const size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
-      console.info('[arena] ResoForge world bounding box (metres)', {
-        min: box.min.toArray(), max: box.max.toArray(), size: size.toArray(), collision: world.bounds
-      });
       overview.position.set(center.x + size.x * 0.78, box.max.y + size.z * 0.4, center.z + size.z * 0.55);
       overview.lookAt(center.x, box.min.y + size.y * 0.22, center.z);
       // Cache a top-down plan derived from the actual floors, decks and roofs, not proxy boxes.
       mapScale = 132 / Math.max(size.x, size.z);
       mapX = 70 - center.x * mapScale; mapZ = 70 - center.z * mapScale;
       const plan = mapPlan.getContext('2d');
+      plan.clearRect(0, 0, 140, 140);
       for (let py = 0; py < 140; py += 2) for (let px = 0; px < 140; px += 2) {
         const hits = world.column((px - mapX) / mapScale, (py - mapZ) / mapScale);
         if (!hits.length) continue;
@@ -2504,14 +2628,80 @@
         plan.fillStyle = `hsl(165 12% ${light}%)`;
         plan.fillRect(px, py, 2, 2);
       }
-      arenaWorld = world;
-      connect();
-    }).catch(err => {
-      console.error('[arena] Failed to load the playable level', err);
-      menuState.textContent = 'Arena unavailable. Reload to retry.';
-      mapLabel.textContent = GameConfig.arenaUrl;
-      netEl.textContent = 'Load failed';
+    }
+
+    async function changeQuality(event) {
+      if (phase === 'loading') return;
+      const previous = settings.quality, next = event.target.value;
+      if (!Object.hasOwn(profiles, next) || previous === next) return;
+      settings.quality = next; applyProfile(); fastSeconds = 0;
+      if (activeMap && activeMap.url !== mapVisual(activeMap.map, next)) {
+        // Keep the existing collider, socket, score and working scene until the new visual is ready.
+        const signal = mapRequest.signal;
+        setPhase('loading');
+        try {
+          const asset = await loadMap(activeMap.map, next, signal, loadProgress, arenaWorld);
+          if (signal.aborted) { disposeScene(asset.scene); return; }
+          mountMap(asset);
+        } catch (err) {
+          if (signal.aborted) return;
+          mapNotice.textContent = `Could not switch graphics: ${err.message}. Keeping ${previous}.`;
+          settings.quality = previous; applyProfile();
+        }
+        setPhase('paused');
+      } else if (activeMap) {
+        removeLights?.(); removeLights = lightMap(scene, renderer, activeMap.map, activeMap.scene, next);
+      }
+      saveTouchSettings(settings);
+    }
+    mapQuality.addEventListener('change', changeQuality); touchQuality.addEventListener('change', changeQuality);
+
+    function leaveRoom() {
+      clearTimeout(reconnectTimer); mapRequest?.abort();
+      const oldSocket = ws; ws = null; myId = null;
+      if (oldSocket && oldSocket.readyState < WebSocket.CLOSING) oldSocket.close(1000, 'Leaving match');
+      setPhase('select'); wantEnter = startOnLandscape = touchPlaying = false; playContact = null;
+      if (document.pointerLockElement === document.body) document.exitPointerLock();
+      exitGameFullscreen(); touchInput?.setActive(false); clearInput(); closeInv(false);
+      camera.visible = false; blocker.classList.remove('hidden');
+      ropeFX.clear(); selfPos.hook = null; hookPending = false; aimActors = [];
+      for (const id of [...remotes.keys()]) removeRemote(id);
+      for (const pm of powerMeshes.values()) disposeScene(pm.mesh);
+      powerMeshes.clear();
+      for (const b of bullets.splice(0)) b.group.removeFromParent();
+      for (const p of projSim.splice(0)) p.mesh.removeFromParent();
+      for (const s of smokeClouds.splice(0)) { s.group.removeFromParent(); s.group.dispose(); s.mat.dispose(); }
+      for (const f of fxAnims.splice(0)) disposeScene(f.mesh);
+      for (const d of dmgLive.splice(0)) { d.spr.removeFromParent(); dmgPool.push(d.spr); }
+      liveSparks = sparkBatch.count = 0; reloading = false; flashLight.intensity = flashT = 0;
+      lastBoardData = []; lastBoardJson = ''; leaderTagId = null; killfeedEl.replaceChildren(); boardListEl.replaceChildren();
+      winEl.classList.add('hidden'); respawnEl.classList.remove('on'); tabEl.classList.add('hidden');
+      winInfo = deadInfo = null; setHpBar(100, true); damageEl.classList.remove('low');
+      netEl.textContent = 'Offline'; netEl.classList.remove('on');
+      removeLights?.(); removeLights = null;
+      if (activeMap) disposeScene(activeMap.scene);
+      activeMap = arenaWorld = null; renderer.renderLists.dispose(); scene.background.setHex(0x142626);
+    }
+
+    function showPicker(notice = '') {
+      setPhase('select'); mapNotice.textContent = notice;
+      menuState.textContent = 'Choose your map'; mapLabel.textContent = selectedMap.name;
+      netEl.textContent = 'Lobby'; blocker.classList.remove('hidden');
+    }
+    function changeMap() {
+      leftRoomMap = activeMap?.map.id;
+      leaveRoom(); showPicker(); mapCards.querySelector('input:checked')?.focus();
+    }
+    document.getElementById('changeMapPause').addEventListener('click', changeMap);
+    document.getElementById('changeMapWin').addEventListener('click', changeMap);
+    document.getElementById('cancelMapLoad').addEventListener('click', changeMap);
+    practiceLink.addEventListener('click', event => {
+      if (phase !== 'select' || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault(); leftRoomMap = null;
+      for (const key of ['room', 'bots', 'diff']) roomOptions.set(key, practice.get(key));
+      tryLock();
     });
+    showPicker();
 
     const domCache = { scope: false, dot: false, cross: '1', gunVis: true, cdOn: false, cdSlot: 0, sp: 5 };
     renderer.setAnimationLoop(() => {

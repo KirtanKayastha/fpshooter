@@ -7,9 +7,11 @@ import { ALL_EXTENSIONS } from '@gltf-transform/extensions';
 import { draco, textureCompress } from '@gltf-transform/functions';
 import codec from 'draco3dgltf';
 import sharp from 'sharp';
+import maps from '../public/js/maps.js';
 
 const output = fileURLToPath(new URL('../public/models/', import.meta.url));
 const input = resolve(process.argv[2] || output);
+const collisionOnly = new Set(maps.list.filter(m => m.collider !== m.model && m.collider !== m.mobileModel).map(m => m.collider));
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({
   'draco3d.encoder': await codec.createEncoderModule(), 'draco3d.decoder': await codec.createDecoderModule()
 });
@@ -17,6 +19,7 @@ const packed = json => json.meshes.every(m => m.primitives.every(p => p.extensio
   (json.images || []).every(image => image.mimeType === 'image/webp');
 
 for (const name of (await readdir(input)).filter(n => n.endsWith('.glb')).sort()) {
+  if (collisionOnly.has(`/models/${name}`)) continue;
   const original = await readFile(join(input, name));
   const source = await io.binaryToJSON(original);
   let bytes = original;

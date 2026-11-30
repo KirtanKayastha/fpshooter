@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" viewBox="0 0 240 120" role="img" aria-labelledby="title desc">
+  <title id="title">Modern Stadium bowl plan</title>
+  <desc id="desc">An oblique roof cutaway of the rounded rectangular stands, open football pitch, end goals and paired touchline dugouts.</desc>
+  <defs>
+    <pattern id="grid" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M0 12V0h12" fill="none" stroke="#345249" stroke-width=".8"/></pattern>
+    <pattern id="grass" width="21.12" height="10" patternUnits="userSpaceOnUse"><rect width="21.12" height="10" fill="#417251"/><rect width="10.56" height="10" fill="#4c8059"/></pattern>
+  </defs>
+  <rect width="240" height="120" fill="#1a332d"/><rect width="240" height="120" fill="url(#grid)"/>
+  <path d="M7 17V7h10m206 0h10v10M7 103v10h10m206 0h10v-10" stroke="#91baab" fill="none"/>
+  <g transform="matrix(.9 -.06 .13 .51 120 60)">
+    <rect x="-110.2" y="-90.7" width="220.4" height="181.4" rx="44" fill="#d6c89e" stroke="#f9ebc2" stroke-width="1.4"/>
+    <rect x="-104" y="-85" width="208" height="170" rx="39" fill="#8baea9"/>
+    <rect x="-98.9" y="-79.4" width="197.8" height="158.8" rx="35" fill="#a5afa3" stroke="#515f5c" stroke-width="2"/>
+    <g fill="none" stroke="#576761" stroke-width="2.3">
+      <rect x="-93" y="-74" width="186" height="148" rx="30"/><rect x="-86" y="-67" width="172" height="134" rx="26"/>
+      <rect x="-80" y="-61" width="160" height="122" rx="21"/><rect x="-74" y="-55" width="148" height="110" rx="16"/>
+    </g>
+    <path d="M-50-79v158m20-158v158m20-158v158m20-158v158m20-158v158m20-158v158M-99-29H99m-198 20H99M-99 11H99m-198 20H99M-86-69 86 69M86-69-86 69" fill="none" stroke="#e3c586" stroke-width="2.1"/>
+    <rect x="-69" y="-49" width="138" height="98" rx="11" fill="#485c51" stroke="#d0dbcb" stroke-width="1.4"/>
+    <rect x="-62.1" y="-42.6" width="124.2" height="85.2" fill="url(#grass)"/>
+    <g fill="none" stroke="#f3f0d7" stroke-width="1.45">
+      <rect x="-52.8" y="-34.15" width="105.6" height="68.3"/><path d="M0-34v68"/><circle r="9.15"/>
+      <path d="M-52.8-20.2h16.5v40.4h-16.5m105.6-40.4H36.3v40.4h16.5M-52.8-9.2h5.5V9.2h-5.5m105.6-18.4h-5.5V9.2h5.5M-52.8-3.7H-55v7.4h2.2m105.6-7.4H55v7.4h-2.2"/>
+    </g>
+    <path d="M-16.8-41.4h8.4v2.6h-8.4zm25.2 0h8.4v2.6H8.4z" fill="#add9d5"/>
+    <path d="M-68.5-4h2.4v8h-2.4zm134.6 0h2.4v8h-2.4z" fill="#273632"/>
+  </g>
+</svg>

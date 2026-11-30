@@ -4,8 +4,11 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test",
+    "test": "node --test --test-concurrency=3",
     "models:compress": "node tools/compress-models.mjs",
+    "stadium:audit": "node tools/build-stadium.mjs --audit",
+    "stadium:build": "node tools/build-stadium.mjs",
+    "stadium:collider": "node tools/build-stadium-collision.mjs",
     "start": "node server/server.js",
     "dev": "nodemon server/server.js"
   },
@@ -23,6 +26,7 @@
     "@gltf-transform/core": "4.2.1",
     "@gltf-transform/extensions": "4.2.1",
     "@gltf-transform/functions": "4.2.1",
+    "meshoptimizer": "0.25.0",
     "nodemon": "^3.1.14",
     "sharp": "0.34.5"
   },

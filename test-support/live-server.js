@@ -6,7 +6,11 @@ const assert = require('node:assert/strict');
 const WebSocket = require('ws');
 
 if (require.main === module) {
-  const { spawns, draw } = JSON.parse(process.argv[2]);
+  const { spawns, draw, missingMap } = JSON.parse(process.argv[2]);
+  if (missingMap) {
+    const moduleId = require.resolve('../server/arena-world'), load = require(moduleId);
+    require.cache[moduleId].exports = map => map?.id === missingMap ? Promise.reject(new Error('Missing collider fixture')) : load(map);
+  }
   if (spawns.length) {
     const Arena = require('../public/js/arena');
     const spawnPoint = Arena.spawnPoint;
@@ -24,10 +28,10 @@ if (require.main === module) {
   if (draw !== undefined) server.once('listening', () => { Math.random = () => draw; });
 }
 
-async function startServer(t, spawns = [], draw) {
+async function startServer(t, spawns = [], draw, missingMap) {
   // A cluster worker reports its actual listening port without changing the server.
   cluster.setupPrimary({
-    exec: __filename, args: [JSON.stringify({ spawns, draw })], execArgv: [],
+    exec: __filename, args: [JSON.stringify({ spawns, draw, missingMap })], execArgv: [],
     stdio: ['ignore', 'ignore', 'inherit', 'ipc']
   });
   const worker = cluster.fork({ PORT: '0' });
@@ -50,6 +54,7 @@ function connect(t, host, query = {}) {
   const messages = on(ws, 'message', { close: ['close'], signal: t.signal });
   t.after(() => ws.terminate());
   return {
+    ws,
     send: msg => ws.send(JSON.stringify(msg)),
     async next(type) {
       for (;;) {

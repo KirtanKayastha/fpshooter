@@ -34,6 +34,17 @@
 
   function spawnPoints(world) {
     if (spawns.has(world)) return spawns.get(world);
+    if (world.spawnPoints?.length) {
+      const points = world.spawnPoints.map(([x, y, z]) => {
+        const feetY = supportHeight(x, z, y, world);
+        if (feetY === null || Math.abs(feetY - y) > STEP || !canStand(x, z, feetY, world)) {
+          throw new Error(`Map spawn has no standing clearance at ${x}, ${y}, ${z}`);
+        }
+        return Object.freeze({ x, z, feetY });
+      });
+      spawns.set(world, Object.freeze(points));
+      return points;
+    }
     const { min, max } = world.footprint || world.bounds;
     const points = [], nx = Math.max(1, Math.ceil((max[0] - min[0]) / 2)), nz = Math.max(1, Math.ceil((max[2] - min[2]) / 2));
     const exits = [[1, 0], [-1, 0], [0, 1], [0, -1]];

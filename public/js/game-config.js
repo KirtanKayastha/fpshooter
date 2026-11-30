@@ -1,8 +1,9 @@
 (function () {
   'use strict';
   // World geometry, player dimensions, and velocities use metres and seconds.
+  const maps = typeof module !== 'undefined' && module.exports ? require('./maps') : globalThis.GameMaps;
   const config = Object.freeze({
-    arenaUrl: '/models/arena.glb', walkSpeed: 4.5, sprintSpeed: 7,
+    arenaUrl: maps.list[0].model, walkSpeed: 4.5, sprintSpeed: 7,
     height: 1.8, eyeHeight: 1.65, radius: 0.33, crouchDrop: 0.62,
     gravity: 30, jumpSpeed: 9.5, stepHeight: 0.32, boost: 1.35,
     grapple: Object.freeze({

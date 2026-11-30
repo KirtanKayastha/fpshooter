@@ -3,4 +3,5 @@ npm-debug.log*
 .DS_Store
 __pycache__/
 3d/
+modern_stadium.glb
 *.zip

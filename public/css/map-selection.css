@@ -1,0 +1,98 @@
+/* Selection needs no world behind it. Pausing keeps the existing view of the match. */
+html[data-map-phase="select"] #blocker {
+  background-color: #12201b;
+  background-image: linear-gradient(105deg, #101b18 5%, #16251fe0 57%, #1a302866),
+    linear-gradient(#92ab960e 1px, transparent 1px), linear-gradient(90deg, #92ab960e 1px, transparent 1px);
+  background-size: auto, 2rem 2rem, 2rem 2rem;
+}
+html[data-map-phase="select"] #menu {
+  display: block; width: min(35rem, 100%); padding: .4rem; scroll-padding: .4rem;
+  overflow: hidden auto; overscroll-behavior: contain; scrollbar-color: #819789 transparent;
+}
+html[data-map-phase="select"] .menu-deploy { display: contents; }
+.menu-heading, .menu-console { min-width: 0; }
+#mapLabel { overflow-wrap: anywhere; }
+#mapPicker { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+#mapPicker legend, #mapLoadingTitle {
+  margin: 0 0 .55rem; padding: 0; color: var(--signal); font: bold .75rem/1.4 var(--mono);
+  letter-spacing: .12em; text-transform: uppercase;
+}
+#mapCards { display: grid; gap: .55rem; }
+#mapPicker .map-card {
+  display: grid; grid-template-columns: clamp(4.5rem, 26%, 10rem) minmax(0, 1fr) 1.1rem;
+  grid-template-areas: 'image copy radio'; align-items: center; gap: clamp(.55rem, 1.3vw, 1rem);
+  min-height: 3.5rem; margin: 0; padding: .35rem .75rem .35rem .35rem;
+  border: 1px solid #718a7b; background: #192a23; cursor: pointer;
+  color: var(--paper); font: inherit; letter-spacing: normal; text-transform: none;
+}
+.map-card img {
+  grid-area: image; display: block; width: 100%; height: auto; aspect-ratio: 2 / 1;
+  object-fit: contain; background: #13211d;
+}
+.map-card input[type="radio"] {
+  grid-area: radio; width: 1.1rem; height: 1.1rem; margin: 0; color-scheme: dark;
+  accent-color: var(--signal); cursor: inherit;
+}
+.map-copy { grid-area: copy; overflow-wrap: anywhere; }
+.map-copy strong { display: block; font-size: 1.05rem; line-height: 1.2; }
+.map-copy small { display: block; margin-top: .2rem; color: #c6d5ca; font-size: .8125rem; line-height: 1.35; }
+#mapPicker .map-card:has(input:checked) {
+  border-color: var(--signal); background: #2d3224; box-shadow: inset 3px 0 var(--signal);
+}
+#mapPicker .map-card:has(input:focus-visible) { outline: 2px solid var(--paper); outline-offset: 2px; }
+#mapCredit, #mapNotice { margin: 0; overflow-wrap: anywhere; }
+#mapCredit:not(:empty) { margin-top: .5rem; color: #bdcec3; font: .75rem/1.5 var(--mono); }
+#mapCredit a { color: inherit; text-underline-offset: 3px; }
+#mapNotice:not(:empty) {
+  margin-bottom: .9rem; padding: .65rem .8rem; border-left: 3px solid #ffa479;
+  background: #38271f; color: #ffe7da; font-size: .9375rem; line-height: 1.45;
+}
+.map-fields {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(7rem, .6fr); align-items: end;
+  gap: .75rem; margin: 1rem 0 .75rem;
+}
+.map-fields #nameInput { min-height: 2.75rem; margin: 0; }
+#mapQuality {
+  width: 100%; min-height: 2.75rem; padding: .45rem .65rem; border: 1px solid #789086; border-radius: 0;
+  color-scheme: dark; color: var(--paper); background: #192921; font: 1rem var(--mono);
+}
+#playBtn, #practiceLink, .map-change { min-height: 2.75rem; }
+#practiceLink { display: inline-flex; align-items: center; }
+#playBtn:disabled { cursor: default; opacity: .6; }
+.map-change {
+  padding: .6rem .9rem; border: 1px solid #a5b6a6; background: #1a2922; color: var(--paper);
+  font: bold .8125rem var(--mono); letter-spacing: .06em; text-transform: uppercase; cursor: pointer;
+}
+.map-change:focus-visible { outline: 2px solid var(--signal); outline-offset: 3px; }
+@media (hover: hover) {
+  #mapPicker .map-card:hover, .map-change:hover { border-color: var(--paper); }
+}
+#mapLoading { padding: 1rem; border-left: 3px solid var(--signal); background: #17271ff2; }
+#mapProgress { display: block; width: 100%; height: 1rem; accent-color: var(--signal); color-scheme: dark; }
+#mapLoadStatus { margin: .45rem 0 0; color: #d7e4d9; font: .875rem/1.4 var(--mono); overflow-wrap: anywhere; }
+#cancelMapLoad { margin-top: .85rem; }
+#winScreen > div { max-width: 100%; padding: 1rem; text-align: center; overflow-wrap: anywhere; }
+#winScreen h1 { font-size: clamp(2rem, 8vw, 3.5rem); letter-spacing: .12em; }
+#changeMapWin { margin-top: 1rem; pointer-events: auto; }
+
+html[data-map-phase="playing"] #blocker,
+html:not([data-map-phase="select"]) :is(#mapPicker, .map-fields, #practiceLink),
+html:not([data-map-phase="loading"]) #mapLoading,
+html:not([data-map-phase="paused"]) #changeMapPause,
+html[data-map-phase="loading"] :is(.menu-console .actions, #desktopHelp, .touch-briefing, #rotateNotice) { display: none; }
+html:is([data-map-phase="select"], [data-map-phase="loading"]) #telemetry { visibility: hidden; }
+#blocker[hidden], #menu [hidden], #winScreen[hidden], #winScreen [hidden] { display: none !important; }
+
+@media (min-width: 46rem) and (orientation: landscape) {
+  html[data-map-phase="select"] #menu {
+    display: grid; width: min(66rem, 100%); grid-template-columns: minmax(0, .8fr) minmax(0, 1.35fr);
+    grid-template-rows: auto 1fr; align-items: start; gap: 0 clamp(1rem, 4vw, 5rem);
+  }
+  html[data-map-phase="select"] .menu-heading { grid-area: 1 / 1; }
+  html[data-map-phase="select"] .menu-console { grid-area: 1 / 2 / 3; }
+  html[data-map-phase="select"] :is(#desktopHelp, .touch-briefing) { grid-area: 2 / 1; }
+}
+@media (orientation: landscape) and (max-height: 36rem) {
+  html[data-map-phase="select"] .touch-briefing { margin-top: .75rem; padding: 0; border: 0; }
+  html[data-map-phase="loading"] #menu { display: block; width: min(26rem, 100%); }
+}

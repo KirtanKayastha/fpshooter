@@ -15,12 +15,14 @@ const ProjectilePhysics = require('../public/js/projectile');
 const Arena = require('../public/js/arena');
 const Grapple = require('../public/js/grapple');
 const config = require('../public/js/game-config');
+const Maps = require('../public/js/maps');
 const loadArenaWorld = require('./arena-world');
+const nextWaypoint = require('./bot-navigation');
 const G = config.grapple;
-let world;
 
 const PORT = process.env.PORT || 8080;
 const TICK_HZ = 30;
+const READY_TIMEOUT_MS = Math.max(1000, Math.min(300000, Number(process.env.MAP_READY_TIMEOUT_MS) || 90000));
 const SHOOT_RANGE = 50;
 const MAX_HP = 100;
 const WEAPONS = {
@@ -51,23 +53,26 @@ const PU_LABELS = {
 
 const rooms = new Map();
 
-function getRoom(name) {
-  let r = rooms.get(name);
-  if (!r) {
-    r = {
-      name,
-      players: new Map(),
-      pickups: new Map(),
-      projectiles: [],
-      smokes: [],
-      matchEndsAt: 0,
-      nextPickupId: 1,
-      nextPickupAt: Date.now() + 10000
-    };
-    rooms.set(name, r);
-  }
-  r.broadcast = msg => broadcast(r, msg);
-  return r;
+function getRoom(key, name, map) {
+  if (rooms.has(key)) return rooms.get(key);
+  const room = {
+    key, name, map, world: null, members: new Set(), botCount: 0,
+    players: new Map(), pickups: new Map(), projectiles: [], smokes: [],
+    matchEndsAt: 0, nextPickupId: 1, nextPickupAt: 0,
+    broadcast: msg => broadcast(room, msg)
+  };
+  // Claim the room synchronously, before any competing join can start another map load.
+  rooms.set(key, room);
+  room.ready = loadArenaWorld(map).catch(async err => {
+    if (map === Maps.list[0]) throw err;
+    console.warn(`[maps] ${map.id} collision unavailable: ${err.message}`);
+    const fallback = Maps.list[0];
+    const world = await loadArenaWorld(fallback);
+    room.map = fallback;
+    room.warning = `${map.name} collision unavailable. Using ${fallback.name}.`;
+    return world;
+  }).then(world => { room.world = world; });
+  return room;
 }
 
 function broadcast(room, msg) {
@@ -91,8 +96,9 @@ function addBots(room, n, diff) {
       nextThink: 0,
       strafeSeed: Math.random() * 100
     };
-    spawnPlayer(bot);
+    spawnPlayer(bot, room);
     room.players.set(id, bot);
+    room.botCount++;
   }
 }
 
@@ -114,12 +120,21 @@ function updateBot(bot, room, dt, now) {
   let bestD = Infinity;
   if (!target) for (const other of room.players.values()) {
     if (other === bot || !other.alive) continue;
-    if (Date.now() < other.spawnUntil) continue;
+    if (now < other.spawnUntil) continue;
     const d = Math.hypot(other.x - bot.x, other.z - bot.z);
     if (d < bestD) {
       bestD = d;
       target = other;
     }
+  }
+  bot.sm = diffCfg.sm;
+  const waypoint = !threat && nextWaypoint(bot, target, room.map, room.world, now);
+  if (waypoint) {
+    bot.ry = Math.atan2(bot.x - waypoint[0], bot.z - waypoint[2]);
+    bot.pt = 0;
+    bot.keys.w = true;
+    bot.keys.s = bot.keys.a = bot.keys.d = false;
+    return;
   }
   if (!target) {
     bot.keys.w = bot.keys.s = bot.keys.a = bot.keys.d = false;
@@ -134,7 +149,6 @@ function updateBot(bot, room, dt, now) {
   while (dYaw < -Math.PI) dYaw += Math.PI * 2;
   if (!threat) bot.ry += clamp(dYaw, -3.2 * dt, 3.2 * dt);
 
-  bot.sm = diffCfg.sm;
   bot.keys.w = dist > 11;
   bot.keys.s = dist < 5;
   bot.keys.a = false;
@@ -149,7 +163,7 @@ function updateBot(bot, room, dt, now) {
         aimY / dist + (Math.random() - 0.5) * diffCfg.err * 0.5, dz / dist + (Math.random() - 0.5) * diffCfg.err]);
       if (!threat) bot.pt = Math.atan2(aimY, dist);
       const range = Math.hypot(dist, aimY);
-      if (dir && world.raycast([bot.x, bot.y, bot.z], dir, range) >= range - 0.2) {
+      if (dir && room.world.raycast([bot.x, bot.y, bot.z], dir, range) >= range - 0.2) {
         handleShoot(bot, { slot: bot.weaponSlot || 1, dir }, room);
       }
     }
@@ -174,14 +188,14 @@ let nextId = 1;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const round2 = v => Math.round(v * 100) / 100;
 
-function spawnPlayer(p, now = Date.now()) {
-  const { x, z, feetY } = Arena.spawnPoint(world);
+function spawnPlayer(p, room, now = Date.now()) {
+  const { x, z, feetY } = Arena.spawnPoint(room.world);
   Object.assign(p, Arena.playerAt(x, z, feetY), {
     ry: round2(Math.random() * Math.PI * 2), pt: 0, y: feetY + config.eyeHeight, requestedCrouch: 0,
     sprint: false, ads: false, sm: 1, speed: 0, jumpAck: 0,
     hook: null, hookReady: 0, hookUnlock: 0, releaseQueued: false, reel: false, takeReady: 0, retaliateUntil: 0,
     weaponSlot: 1,
-    keys: { w: false, a: false, s: false, d: false }, move: null,
+    keys: { w: false, a: false, s: false, d: false }, move: null, nav: null,
     alive: true, hp: MAX_HP, deadUntil: 0, spawnUntil: now + SPAWN_PROTECT_MS,
     mag: { 1: WEAPONS[1].mag, 2: WEAPONS[2].mag, 5: WEAPONS[5].mag },
     reload: null, lastShot: 0, djUntil: 0, speedUntil: 0, shieldUntil: 0, nades: 0, smokes: 0
@@ -233,6 +247,7 @@ function endHook(p, room, reason, now) {
 
 function simulate(p, room, dt, now) {
   if (!p.alive || room.matchEndsAt) return;
+  const world = room.world;
   if (p.releaseQueued && now >= p.hookUnlock) endHook(p, room, 'release', now);
   if (p.hook?.target) {
     const reason = Grapple.follow(p, world, room.players.get(p.hook.target));
@@ -293,7 +308,7 @@ function resetMatch(room) {
   room.matchEndsAt = 0;
   for (const p of room.players.values()) {
     p.kills = p.deaths = p.streak = p.bonus = 0;
-    spawnPlayer(p);
+    spawnPlayer(p, room);
     room.broadcast({ type: 'respawn', id: p.id, x: p.x, z: p.z, feetY: p.feetY, ry: p.ry });
   }
   room.broadcast({ type: 'reset' });
@@ -301,6 +316,7 @@ function resetMatch(room) {
 
 function handleShoot(player, msg, room) {
   if (!player.alive || room.matchEndsAt) return;
+  const world = room.world;
   const threat = incoming(player, room);
   if (threat && !Grapple.looksAt(player, threat, world)) return;
 
@@ -430,30 +446,50 @@ function handleShoot(player, msg, room) {
 
 wss.on('connection', (ws, req) => {
   const url = new URL(req.url, 'http://localhost');
-  const roomName = (url.searchParams.get('room') || 'global').replace(/[^\w-]/g, '').slice(0, 16) || 'global';
-  const room = getRoom(roomName);
-  const diffParam = (url.searchParams.get('diff') || 'normal').toLowerCase();
-  const botsParam = parseInt(url.searchParams.get('bots'), 10);
-  if (Number.isFinite(botsParam) && botsParam > 0 && room.players.size <= 1 && !room.botsAdded) {
-    room.botsAdded = true;
-    addBots(room, Math.min(botsParam, 6), diffParam);
-  }
-  const puParam = url.searchParams.get('putype');
-  if (puParam && PICKUP_TYPES.includes(puParam) && !room.forceTypeSet) {
-    room.forceType = puParam;
-    room.forceTypeSet = true;
+  const roomName = (url.searchParams.get('room') || '').replace(/[^\w-]/g, '').slice(0, 16);
+  const requested = Maps.get(url.searchParams.get('map')) || Maps.list[0];
+  const room = getRoom(roomName ? `room:${roomName}` : `public:${requested.id}`, roomName || 'global', requested);
+  if (room.members.size + room.botCount >= room.map.maxPlayers) return ws.close(1013, 'Room full');
+  room.members.add(ws);
+  const deferred = url.searchParams.get('defer') === '1';
+  const timeout = setTimeout(() => ws.close(1008, 'Map readiness timed out'), READY_TIMEOUT_MS);
+  let player, id, offered = false;
+
+  function join() {
+    clearTimeout(timeout);
+    const bots = parseInt(url.searchParams.get('bots'), 10);
+    if (bots > 0 && !room.botCount) addBots(room, Math.min(bots, room.map.maxBots,
+      Math.max(0, room.map.maxPlayers - room.members.size)), url.searchParams.get('diff'));
+    const pu = url.searchParams.get('putype');
+    if (PICKUP_TYPES.includes(pu) && !room.forceType) room.forceType = pu;
+    if (!room.nextPickupAt) room.nextPickupAt = Date.now() + 10000;
+    id = 'p' + nextId++;
+    player = { id, ws, name: '', kills: 0, deaths: 0 };
+    spawnPlayer(player, room);
+    room.players.set(id, player);
+    ws.send(JSON.stringify({ type: 'init', id, room: room.name, mapId: room.map.id, arena: room.map.model,
+      x: player.x, z: player.z, feetY: player.feetY, ry: player.ry }));
   }
 
-  const id = 'p' + nextId++;
-  const player = { id, ws, name: '', kills: 0, deaths: 0 };
-  spawnPlayer(player);
-  room.players.set(id, player);
-  ws.send(JSON.stringify({ type: 'init', id, arena: config.arenaUrl, x: player.x, z: player.z, feetY: player.feetY, ry: player.ry }));
+  room.ready.then(() => {
+    if (ws.readyState !== 1) return;
+    if ([...room.members].indexOf(ws) >= room.map.maxPlayers - room.botCount) return ws.close(1013, 'Room full');
+    if (!deferred) { join(); return; }
+    offered = true;
+    ws.send(JSON.stringify({ type: 'map', mapId: room.map.id, room: room.name, warning: room.warning }));
+  }).catch(err => { console.error('[maps] Room unavailable:', err.message); ws.close(1011, 'Map unavailable'); });
 
   ws.on('message', raw => {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
     if (!msg || typeof msg !== 'object') return;
+    if (!player) {
+      if (deferred && msg.type === 'ready') {
+        if (offered && msg.mapId === room.map.id) join(); else ws.close(1008, 'Wrong map');
+      }
+      return;
+    }
+    const world = room.world;
 
     if (msg.type === 'input') {
       if (!player.alive) return;
@@ -555,10 +591,14 @@ wss.on('connection', (ws, req) => {
   });
 
   ws.on('close', () => {
-    room.players.delete(id);
-    for (const p of room.players.values()) if (p.hook?.target === id) endHook(p, room, 'lost', Date.now());
-    room.broadcast({ type: 'leave', id });
-    if (![...room.players.values()].some(p => !p.isBot)) rooms.delete(room.name);
+    clearTimeout(timeout);
+    room.members.delete(ws);
+    if (player) {
+      room.players.delete(id);
+      for (const p of room.players.values()) if (p.hook?.target === id) endHook(p, room, 'lost', Date.now());
+      room.broadcast({ type: 'leave', id });
+    }
+    if (!room.members.size) rooms.delete(room.key);
   });
 });
 
@@ -595,11 +635,13 @@ function tick() {
   lastTick = now;
 
   for (const room of rooms.values()) {
+    const world = room.world;
+    if (!world || !room.players.size) continue;
     if (room.matchEndsAt && now >= room.matchEndsAt) resetMatch(room);
 
     for (const p of room.players.values()) {
       if (!room.matchEndsAt && !p.alive && now >= p.deadUntil) {
-        spawnPlayer(p, now);
+        spawnPlayer(p, room, now);
         room.broadcast({ type: 'respawn', id: p.id, x: p.x, z: p.z, feetY: p.feetY, ry: p.ry });
       }
       if (p.reload && now >= p.reload.readyAt) {
@@ -747,8 +789,7 @@ function tick() {
   }
 }
 
-loadArenaWorld().then(readyWorld => {
-  world = readyWorld;
+loadArenaWorld().then(world => {
   console.info('[arena] collision bounds (metres)', world.bounds);
   server.listen(PORT, () => {
     lastTick = Date.now();

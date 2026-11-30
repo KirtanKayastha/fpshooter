@@ -6,11 +6,11 @@ export const profiles = {
   high:   { dpr: 1.5,  pixels: 1920 * 1080, detail: 9, sparks: 8, mapMs: 80,  practiceBots: 3 }
 };
 
-export function readTouchSettings() {
+export function readTouchSettings(defaultQuality = 'low') {
   let saved;
   try { saved = JSON.parse(localStorage.getItem(key)); } catch {}
   return {
-    quality: Object.hasOwn(profiles, saved?.quality) ? saved.quality : 'low',
+    quality: Object.hasOwn(profiles, saved?.quality) ? saved.quality : defaultQuality,
     sensitivity: Number.isFinite(saved?.sensitivity) ? Math.max(0.5, Math.min(2.5, saved.sensitivity)) : 1,
     assist: saved?.assist !== false
   };
