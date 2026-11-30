@@ -1,272 +1,98 @@
 'use strict';
 
-const { spawn } = require('child_process');
-const http = require('http');
-const WebSocket = require('ws');
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const Arena = require('../public/js/arena');
+const { connect, point, startServer } = require('../test-support/live-server');
 
-const PORT = 8093;
-
-function checkStatic() {
-  return new Promise((resolve, reject) => {
-    http.get(`http://localhost:${PORT}/`, res => {
-      res.resume();
-      res.statusCode === 200 ? resolve() : reject(new Error('HTTP ' + res.statusCode));
-    }).on('error', reject);
-  });
+async function checkInit(client, x, z) {
+  const init = await client.next('init');
+  assert.equal(init.mapId, 2);
+  assert.deepEqual([init.x, init.z], [x, z]);
+  assert.ok(Number.isFinite(init.ry));
+  const snapshot = await client.next('snapshot');
+  const self = snapshot.players.find(p => p.id === init.id);
+  assert.deepEqual([self.x, self.z], [init.x, init.z]);
+  assert.ok(Math.abs(self.ry - init.ry) <= 0.01, 'init yaw disagrees with snapshot');
+  return init;
 }
 
-const child = spawn(process.execPath, ['server/server.js'], {
-  env: { ...process.env, PORT: String(PORT) },
-  stdio: 'inherit'
-});
+test('room map, solid cover, combat, scoreboard and respawn agree over WebSocket', { timeout: 20000 }, async t => {
+  const host = await startServer(t, [
+    ...point(0, -25), 0.5,  // A faces map 2's wall at z=-20.
+    ...point(8, -24), 0.25, // B stays on the same side, in the clear firing lane.
+    ...point(12, -24), 0.75 // B's respawn is distinct from the death position.
+  ]);
+  const page = await fetch(`http://${host}/`);
+  assert.equal(page.status, 200);
+  await page.arrayBuffer();
 
-let finished = false;
-let inputTimer = null;
-let shotTimer = null;
+  const a = connect(t, host, { room: 'smoke', map: 2 });
+  const ai = await checkInit(a, 0, -25);
+  const b = connect(t, host, { room: 'smoke', map: 1 });
+  const bi = await checkInit(b, 8, -24);
 
-function finish(ok, label) {
-  if (finished) return;
-  finished = true;
-  if (inputTimer) clearInterval(inputTimer);
-  if (shotTimer) clearInterval(shotTimer);
-  child.kill();
-  console.log((ok ? 'PASS' : 'FAIL') + (label ? ': ' + label : ''));
-  process.exit(ok ? 0 : 1);
-}
-
-setTimeout(() => finish(false, 'timeout'), 20000);
-
-const PROPS = [
-  [0, 0, 6, 6, 1.1],
-  [-10, -10, 2.4, 2.4, 2.2],
-  [10, -10, 2.4, 2.4, 2.2],
-  [-10, 10, 2.4, 2.4, 2.2],
-  [10, 10, 2.4, 2.4, 2.2],
-  [0, -14, 8, 1.2, 2.4],
-  [0, 14, 8, 1.2, 2.4],
-  [-19, 0, 1.2, 9, 2.4],
-  [19, 0, 1.2, 9, 2.4],
-  [-14, -20, 2, 2, 1.1],
-  [14, -20, 2, 2, 1.1],
-  [-14, 20, 2, 2, 1.1],
-  [14, 20, 2, 2, 1.1]
-];
-
-function lineBlocked(ax, az, bx, bz) {
-  const dx = bx - ax;
-  const dz = bz - az;
-  const steps = Math.max(4, Math.ceil(Math.hypot(dx, dz) * 2));
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps;
-    const x = ax + dx * t;
-    const z = az + dz * t;
-    for (const b of PROPS) {
-      if (b[4] < 1.3) continue;
-      if (Math.abs(x - b[0]) < b[2] / 2 + 0.35 && Math.abs(z - b[1]) < b[3] / 2 + 0.35) return true;
-    }
+  const wall = Arena.MAP_LAYOUTS[2].find(([x, z]) => x === 0 && z === -20);
+  const contactZ = wall[1] - wall[3] / 2 - Arena.RADIUS;
+  a.send({ type: 'input', keys: { w: true }, ry: Math.PI });
+  let held = 0;
+  for (let i = 0; i < 60 && held < 8; i++) {
+    const { players } = await a.next('snapshot');
+    const self = players.find(p => p.id === ai.id);
+    assert.equal(self.x, ai.x);
+    assert.ok(self.z <= contactZ + 0.01, `walked into map 2's cover at z=${self.z}`);
+    held = Math.abs(self.z - contactZ) <= 0.01 ? held + 1 : 0;
   }
-  return false;
-}
+  assert.equal(held, 8, 'player should approach cover and stay stopped while pushing into it');
+  a.send({ type: 'input', keys: {}, ry: 0 });
 
-function findClearSpot(bx, bz) {
-  for (const r of [13, 16, 19, 22]) {
-    for (let a = 0; a < 16; a++) {
-      const ang = (a / 16) * Math.PI * 2;
-      const sx = +(bx + Math.cos(ang) * r).toFixed(2);
-      const sz = +(bz + Math.sin(ang) * r).toFixed(2);
-      if (Math.abs(sx) > 26 || Math.abs(sz) > 26) continue;
-      if (!lineBlocked(sx, sz, bx, bz)) return { x: sx, z: sz };
-    }
-  }
-  return null;
-}
-
-(async () => {
-  await new Promise(r => setTimeout(r, 1200));
-
-  try {
-    await checkStatic();
-    console.log('static serving OK');
-  } catch (e) {
-    return finish(false, 'static: ' + e.message);
-  }
-
-  const st = {
-    a: { id: null, x: null, z: null },
-    b: { id: null, x: null, z: null, hp: null, alive: true },
-    bv: { id: null, x: null, z: null, hp: null, alive: true },
-    phase: 'walk',
-    walkStart: 0,
-    shotCount: 0,
-    shotByB: 0,
-    tDeath: 0,
-    deathPos: null,
-    preRespawnPos: null,
-    tRespawn: 0,
-    respawnDone: false,
-    board: false,
-    frozenSamples: [],
-    moveTarget: null,
-    lastRelocateShots: 0
-  };
-
-  const norm = (dx, dz) => {
-    const l = Math.hypot(dx, dz) || 1;
-    return [dx / l, dz / l];
-  };
-
-  function steerTo(target) {
-    if (!target || !Number.isFinite(st.a.x)) return;
-    const dx = target.x - st.a.x;
-    const dz = target.z - st.a.z;
-    if (Math.hypot(dx, dz) < 0.8) { st.moveTarget = null; return; }
-    const [ux, uz] = norm(dx, dz);
-    wsA.send(JSON.stringify({
-      type: 'input',
-      keys: { w: true },
-      ry: +Math.atan2(-ux, -uz).toFixed(3)
-    }));
-  }
-
-  const wsA = new WebSocket(`ws://localhost:${PORT}`);
-  const wsB = new WebSocket(`ws://localhost:${PORT}`);
-  wsA.on('error', e => finish(false, 'wsA: ' + e.message));
-  wsB.on('error', e => finish(false, 'wsB: ' + e.message));
-
-  wsA.on('message', raw => {
-    let msg;
-    try { msg = JSON.parse(raw); } catch { return; }
-
-    if (msg.type === 'init') {
-      st.a.id = msg.id;
-      st.walkStart = Date.now();
-      console.log('A init, id=' + msg.id);
-      return;
-    }
-
-    if (msg.type === 'snapshot') {
-      for (const p of msg.players) {
-        if (p.id === st.a.id) { st.a.x = p.x; st.a.z = p.z; }
-        if (st.b.id && p.id === st.b.id) {
-          st.b.x = p.x; st.b.z = p.z; st.b.hp = p.hp; st.b.alive = p.alive;
-          if (st.deathPos && !p.alive && st.frozenSamples.length < 6) {
-            st.frozenSamples.push({ x: p.x, z: p.z, hp: p.hp });
-          }
-        }
-      }
-      if (Array.isArray(msg.board) && msg.board.length >= 2 && st.a.id && st.b.id) {
-        const ba = msg.board.find(e => e.id === st.a.id);
-        const bb = msg.board.find(e => e.id === st.b.id);
-        if (ba && bb && ba.k === 1 && ba.d === 0 && bb.k === 0 && bb.d === 1) st.board = true;
-      }
-      if (st.phase === 'walk' && st.a.x !== null && st.b.x !== null) {
-        const dx = st.b.x - st.a.x;
-        const dz = st.b.z - st.a.z;
-        const dist = Math.hypot(dx, dz);
-        if (dist <= 18 || Date.now() - st.walkStart > 7000) {
-          st.phase = 'shoot';
-          console.log('in range (' + dist.toFixed(1) + 'm), firing');
-          if (inputTimer) clearInterval(inputTimer);
-          inputTimer = setInterval(() => {
-            wsA.send(JSON.stringify({ type: 'input', keys: st.moveTarget ? { w: true } : {}, ry: 0 }));
-          }, 100);
-          steerTo(st.moveTarget);
-          shotTimer = setInterval(() => {
-            if (st.a.x === null || st.b.x === null || st.b.alive === false) return;
-            if (st.shotCount - (st.lastRelocateShots || 0) >= 6 && lineBlocked(st.a.x, st.a.z, st.b.x, st.b.z)) {
-              st.lastRelocateShots = st.shotCount;
-              const spot = findClearSpot(st.b.x, st.b.z);
-              if (spot) { st.moveTarget = spot; console.log('relocating to clear line'); }
-              return;
-            }
-            const [ux, uz] = norm(st.b.x - st.a.x, st.b.z - st.a.z);
-            wsA.send(JSON.stringify({
-              type: 'shoot',
-              origin: [+st.a.x.toFixed(3), 1.7, +st.a.z.toFixed(3)],
-              dir: [+ux.toFixed(3), 0, +uz.toFixed(3)]
-            }));
-          }, 600);
-        } else {
-          const [ux, uz] = norm(dx, dz);
-          const ry = Math.atan2(-ux, -uz);
-          wsA.send(JSON.stringify({ type: 'input', keys: { w: true }, ry: +ry.toFixed(3) }));
-        }
-      }
-      return;
-    }
-
+  let shots = 0;
+  let deathAt = null;
+  let frozen = 0;
+  for (;;) {
+    const msg = await a.next();
     if (msg.type === 'shot') {
-      if (msg.by === st.a.id) st.shotCount++;
-      if (msg.by === st.b.id) st.shotByB++;
-      return;
-    }
-
-    if (msg.type === 'death' && msg.victim === st.b.id) {
-      st.tDeath = Date.now();
-      st.deathPos = { x: st.b.x, z: st.b.z };
-      if (shotTimer) clearInterval(shotTimer);
-      console.log('B fragged by A');
-      setTimeout(() => {
-        wsB.send(JSON.stringify({ type: 'shoot', origin: [0, 1.7, 0], dir: [0, 0, -1] }));
-      }, 150);
-      return;
-    }
-
-    if (msg.type === 'respawn' && msg.id === st.b.id) {
-      st.tRespawn = Date.now();
-      st.preRespawnPos = { x: st.b.x, z: st.b.z };
-      st.respawnDone = true;
-      console.log('B respawned after ' + (st.tRespawn - st.tDeath) + 'ms');
-      return;
-    }
-  });
-
-  wsB.on('message', raw => {
-    let msg;
-    try { msg = JSON.parse(raw); } catch { return; }
-
-    if (msg.type === 'init') {
-      st.bv.id = msg.id;
-      st.b.id = msg.id;
-      console.log('B init, id=' + msg.id);
-      return;
-    }
-
-    if (msg.type === 'snapshot') {
-      for (const p of msg.players) {
-        if (p.id === st.bv.id) { st.bv.x = p.x; st.bv.z = p.z; st.bv.hp = p.hp; st.bv.alive = p.alive; }
+      assert.equal(msg.by, ai.id, 'dead B must not be able to shoot');
+      shots++;
+    } else if (msg.type === 'death') {
+      assert.equal(msg.victim, bi.id);
+      assert.equal(msg.killer, ai.id);
+      assert.ok(shots >= 4, `only ${shots} shots before death`);
+      deathAt = performance.now();
+      b.send({ type: 'input', keys: { w: true }, ry: 0 });
+      b.send({ type: 'shoot', slot: 1, origin: [bi.x, 1.7, bi.z], dir: [0, 0, -1] });
+    } else if (msg.type === 'snapshot') {
+      const self = msg.players.find(p => p.id === ai.id);
+      const victim = msg.players.find(p => p.id === bi.id);
+      if (deathAt !== null) {
+        assert.equal(victim.alive, false);
+        assert.equal(victim.hp, 0);
+        assert.ok(Math.hypot(victim.x - bi.x, victim.z - bi.z) < 0.05, 'dead player moved');
+        const sa = msg.board.find(p => p.id === ai.id);
+        const sb = msg.board.find(p => p.id === bi.id);
+        assert.deepEqual([sa.k, sa.d, sb.k, sb.d], [1, 0, 0, 1]);
+        frozen++;
+      } else if (!victim.sp) {
+        const dir = [victim.x - self.x, victim.y - 0.62 - self.y, victim.z - self.z];
+        const distance = Math.hypot(...dir);
+        a.send({ type: 'shoot', slot: 1, origin: [self.x, self.y, self.z], dir: dir.map(n => n / distance) });
       }
-      if (!(st.respawnDone && Date.now() - st.tRespawn > 150)) return;
-
-      const delay = st.tRespawn - st.tDeath;
-      const frozenErr = st.preRespawnPos && st.deathPos
-        ? Math.hypot(st.preRespawnPos.x - st.deathPos.x, st.preRespawnPos.z - st.deathPos.z)
-        : 999;
-      const newPosDelta = st.deathPos
-        ? Math.hypot(st.bv.x - st.deathPos.x, st.bv.z - st.deathPos.z)
-        : 0;
-      const ok =
-        st.shotCount >= 4 &&
-        st.shotByB === 0 &&
-        delay >= 2800 &&
-        delay < 6000 &&
-        frozenErr < 0.05 &&
-        newPosDelta > 0.5 &&
-        st.board === true &&
-        st.bv.alive === true &&
-        st.bv.hp === 100;
-
-      console.log(
-        'shots=' + st.shotCount + '(>=4)' +
-        ' bShotsWhileDead=' + st.shotByB + '(=0)' +
-        ' respawnDelay=' + delay + 'ms(3000±)' +
-        ' frozenErr=' + frozenErr.toFixed(3) + 'm' +
-        ' newPosDelta=' + newPosDelta.toFixed(1) + 'm' +
-        ' alive=' + st.b.alive +
-        ' hp=' + st.b.hp +
-        ' scoreboard=' + st.board
-      );
-      finish(ok, ok ? 'freeze-respawn + K/D scoreboard verified end-to-end' : 'see metrics above');
+    } else if (msg.type === 'respawn') {
+      assert.equal(msg.id, bi.id);
+      assert.ok(deathAt !== null && frozen > 0, 'missing frozen snapshots before respawn');
+      const delay = performance.now() - deathAt;
+      assert.ok(delay >= 2800 && delay < 6000, `respawn delay was ${delay} ms`);
+      assert.ok(Math.hypot(msg.x - bi.x, msg.z - bi.z) > 0.5, 'respawn did not relocate B');
+      break;
     }
-  });
-})().catch(e => finish(false, e.message));
+  }
+
+  const respawn = await b.next('respawn');
+  assert.equal(respawn.id, bi.id);
+  const { players } = await b.next('snapshot');
+  const self = players.find(p => p.id === bi.id);
+  assert.deepEqual([self.x, self.z], [respawn.x, respawn.z]);
+  assert.ok(Math.hypot(self.x - bi.x, self.z - bi.z) > 0.5);
+  assert.equal(self.alive, true);
+  assert.equal(self.hp, 100);
+});

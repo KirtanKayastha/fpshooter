@@ -294,7 +294,7 @@
         <li><b>RMB</b> aim / scope</li>
         <li><b>R</b> reload</li>
         <li><b>CTRL</b> crouch</li>
-        <li><b>1 / 2</b> weapons</li>
+        <li><b>1 / 2 / 5</b> weapons</li>
         <li><b>E</b> inventory</li>
         <li><b>TAB</b> leaderboard</li>
         <li><b>F / V</b> grenade / smoke</li>
@@ -372,6 +372,8 @@
       <div id="buffs"></div>
     </div>
 
+  <script src="/js/arena.js"></script>
+  <script src="/js/projectile.js"></script>
   <script type="importmap">
   {
     "imports": {
@@ -385,54 +387,21 @@
     import * as THREE from 'three';
     import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
 
-    const ARENA = 60;
+    const ARENA = Arena.HALF * 2;
     const WALL_H = 6;
     const WALL_T = 1;
-    const EYE = 1.7;
-    const SPEED = 14;
-const ROOM = (new URLSearchParams(location.search).get('room') || 'global').replace(/[^\w-]/g, '').slice(0, 16);
-const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '?room=' + encodeURIComponent(ROOM);
-
-const MAP_ID = parseInt(new URLSearchParams(location.search).get('map'), 10) === 2 ? 2 : 1;
-const MAP_LAYOUTS = {
-  1: [
-    [0, 0, 6, 6, 1.1],
-    [-10, -10, 2.4, 2.4, 2.2],
-    [10, -10, 2.4, 2.4, 2.2],
-    [-10, 10, 2.4, 2.4, 2.2],
-    [10, 10, 2.4, 2.4, 2.2],
-    [0, -14, 8, 1.2, 2.4],
-    [0, 14, 8, 1.2, 2.4],
-    [-19, 0, 1.2, 9, 2.4],
-    [19, 0, 1.2, 9, 2.4],
-    [-14, -20, 2, 2, 1.1],
-    [14, -20, 2, 2, 1.1],
-    [-14, 20, 2, 2, 1.1],
-    [14, 20, 2, 2, 1.1]
-  ],
-  2: [
-    [0, 0, 3, 3, 4],
-    [-12, -6, 5, 1.2, 2.4],
-    [12, 6, 5, 1.2, 2.4],
-    [-6, 12, 1.2, 5, 2.4],
-    [6, -12, 1.2, 5, 2.4],
-    [-16, -16, 3, 3, 1.1],
-    [16, -16, 3, 3, 1.1],
-    [-16, 16, 3, 3, 1.1],
-    [16, 16, 3, 3, 1.1],
-    [-20, 0, 1.2, 8, 2.2],
-    [20, 0, 1.2, 8, 2.2],
-    [0, -20, 10, 1.2, 2.2],
-    [0, 20, 10, 1.2, 2.2]
-  ]
-};
-const MAP_PROPS = MAP_LAYOUTS[MAP_ID];
-const WIN_KILLS = 15;
+    const { EYE, MAP_LAYOUTS } = Arena;
+    const params = new URLSearchParams(location.search);
+    const roomOptions = new URLSearchParams();
+    for (const key of ['room', 'map', 'bots', 'diff', 'putype']) {
+      if (params.has(key)) roomOptions.set(key, params.get(key));
+    }
+    const WS_URL = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/?' + roomOptions;
+    let MAP_PROPS;
+    const WIN_KILLS = 15;
 
     const NET_HZ = 30;
     const INTERP_DELAY = 100;
-    const GRAVITY = 30;
-    const JUMP_SPEED = 9.5;
     const BULLET_SPEED = 650;
     const TRACER_LEN = 2;
     const WEAPONS = {
@@ -576,44 +545,34 @@ const WIN_KILLS = 15;
     }
 
     const propTexBase = makeConcreteTexture();
-    for (const b of MAP_PROPS) {
-      const t = propTexBase.clone();
-      t.needsUpdate = true;
-      t.repeat.set(Math.max(1, b[2] / 3), Math.max(1, b[4] / 3));
-      const m = new THREE.Mesh(
-        new THREE.BoxGeometry(b[2], b[4], b[3]),
-        new THREE.MeshStandardMaterial({ map: t })
-      );
-      m.position.set(b[0], b[4] / 2, b[1]);
-      scene.add(m);
-      solids.push(m);
-    }
-
-    function groundHeightAt(x, z) {
-      let g = 0;
-      for (const b of MAP_PROPS) {
-        if (Math.abs(x - b[0]) < b[2] / 2 + 0.2 && Math.abs(z - b[1]) < b[3] / 2 + 0.2 && g < b[4]) g = b[4];
+    const propMeshes = [];
+    function setMap(id) {
+      const props = MAP_LAYOUTS[id] || MAP_LAYOUTS[1];
+      if (MAP_PROPS === props) return;
+      for (const mesh of propMeshes) {
+        scene.remove(mesh);
+        solids.splice(solids.indexOf(mesh), 1);
+        mesh.geometry.dispose();
+        mesh.material.map.dispose();
+        mesh.material.dispose();
       }
-      return g;
-    }
-
-    function collideProps(x, z, r, feetY) {
+      propMeshes.length = 0;
+      MAP_PROPS = props;
       for (const b of MAP_PROPS) {
-        if (feetY >= b[4] - 0.25) continue;
-        const cx = THREE.MathUtils.clamp(x, b[0] - b[2] / 2, b[0] + b[2] / 2);
-        const cz = THREE.MathUtils.clamp(z, b[1] - b[3] / 2, b[1] + b[3] / 2);
-        let dx = x - cx;
-        let dz = z - cz;
-        let d2 = dx * dx + dz * dz;
-        if (d2 < r * r) {
-          if (d2 < 1e-6) { dz = 1; d2 = 1; }
-          const d = Math.sqrt(d2);
-          x = cx + (dx / d) * r;
-          z = cz + (dz / d) * r;
-        }
+        const t = propTexBase.clone();
+        t.needsUpdate = true;
+        t.repeat.set(Math.max(1, b[2] / 3), Math.max(1, b[4] / 3));
+        const m = new THREE.Mesh(
+          new THREE.BoxGeometry(b[2], b[4], b[3]),
+          new THREE.MeshStandardMaterial({ map: t })
+        );
+        m.position.set(b[0], b[4] / 2, b[1]);
+        scene.add(m);
+        solids.push(m);
+        propMeshes.push(m);
       }
-      return [x, z];
     }
+    setMap(parseInt(params.get('map'), 10));
 
     scene.add(new THREE.HemisphereLight(0xbfd6e8, 0x5a5148, 1.1));
     const sun = new THREE.DirectionalLight(0xffffff, 2.2);
@@ -625,7 +584,6 @@ const WIN_KILLS = 15;
     const playBtn = document.getElementById('playBtn');
     const menuState = document.getElementById('menuState');
     let lastUnlockAt = 0;
-    let lockRetried = false;
 
     function enterGameFullscreen() {
       const el = document.documentElement;
@@ -638,7 +596,7 @@ const WIN_KILLS = 15;
       }
       try {
         if (navigator.keyboard && navigator.keyboard.lock) {
-          navigator.keyboard.lock(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'Escape']);
+          navigator.keyboard.lock(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyC', 'Escape']).catch(() => {});
         }
       } catch {}
     }
@@ -663,10 +621,12 @@ const WIN_KILLS = 15;
       if (ws && ws.readyState === WebSocket.OPEN && myName) {
         ws.send(JSON.stringify({ type: 'name', name: myName }));
       }
-      enterGameFullscreen();
+      // Fullscreen consumes the click's user activation; request pointer lock first.
       try {
-        controls.lock();
-      } catch {}
+        const pending = document.body.requestPointerLock();
+        if (pending && pending.catch) pending.catch(lockFailed);
+        enterGameFullscreen();
+      } catch { lockFailed(); }
     }
 
     blocker.addEventListener('click', tryLock);
@@ -685,14 +645,12 @@ const WIN_KILLS = 15;
 
     controls.addEventListener('lock', () => {
       blocker.classList.add('hidden');
-      lockRetried = false;
       menuState.textContent = 'Paused';
       playBtn.textContent = 'RESUME';
     });
     controls.addEventListener('unlock', () => {
       lastUnlockAt = performance.now();
-      mouseDown = false;
-      ads = false;
+      clearInput();
       exitGameFullscreen();
       tabEl.classList.add('hidden');
       if (invOpen) {
@@ -703,18 +661,11 @@ const WIN_KILLS = 15;
       }
     });
 
-    document.addEventListener('pointerlockerror', () => {
-      if (!lockRetried && performance.now() - lastUnlockAt < 1500) {
-        lockRetried = true;
-        menuState.textContent = 'One moment...';
-        setTimeout(() => {
-          lockRetried = false;
-          tryLock();
-        }, 1250);
-      } else {
-        menuState.textContent = 'Click again to play';
-      }
-    });
+    function lockFailed() {
+      if (!invOpen) blocker.classList.remove('hidden');
+      menuState.textContent = 'Click again to play';
+    }
+    document.addEventListener('pointerlockerror', lockFailed);
 
     window.addEventListener('keydown', e => {
       if (e.target && e.target.tagName === 'INPUT') return;
@@ -751,22 +702,24 @@ const WIN_KILLS = 15;
     }
 
     const keys = {};
+    function canMove() {
+      return controls.isLocked && !invOpen && !deadInfo && !winInfo;
+    }
+
+    function clearInput() {
+      for (const key of Object.keys(keys)) delete keys[key];
+      mouseDown = ads = false;
+      sendInput();
+    }
+
+    window.addEventListener('blur', clearInput);
     document.addEventListener('keydown', e => {
       if (e.target && e.target.tagName === 'INPUT') return;
-      keys[e.code] = true;
-      if (e.code === 'Digit1') setSlot(1);
-      if (e.code === 'Digit2') setSlot(2);
-      if (e.code === 'Digit5') setSlot(5);
-      if (e.code === 'Digit3') setItem('grenade');
-      if (e.code === 'Digit4') setItem('smoke');
-      if (e.code === 'KeyR') startReload();
-      if (e.code === 'Space') {
-        e.preventDefault();
-        tryJump();
-      }
       if (e.code === 'KeyE') {
+        if (e.repeat) return;
         if (invOpen) closeInv();
         else openInv();
+        return;
       }
       if (e.code === 'Escape') {
         if (invOpen) {
@@ -776,8 +729,21 @@ const WIN_KILLS = 15;
         } else {
           exitGameFullscreen();
         }
+        return;
       }
-      if ((e.code === 'KeyF' || e.code === 'KeyV') && controls.isLocked && !deadInfo && !invOpen) {
+      if (!canMove()) return;
+      keys[e.code] = true;
+      if (e.code === 'Digit1') setSlot(1);
+      if (e.code === 'Digit2') setSlot(2);
+      if (e.code === 'Digit5') setSlot(5);
+      if (e.code === 'Digit3') setItem('grenade');
+      if (e.code === 'Digit4') setItem('smoke');
+      if (e.code === 'KeyR') startReload();
+      if (e.code === 'Space') {
+        e.preventDefault();
+        if (!e.repeat) tryJump();
+      }
+      if (e.code === 'KeyF' || e.code === 'KeyV') {
         doThrow(e.code === 'KeyF' ? 'grenade' : 'smoke');
       }
     });
@@ -856,6 +822,13 @@ const WIN_KILLS = 15;
         }
       }
       updateSlotHud();
+    }
+
+    function refillAmmo() {
+      reloading = false;
+      for (const slot of [1, 2, 5]) ammo[slot] = WEAPONS[slot].mag;
+      gunStatusEl.textContent = '';
+      updateAmmoHud();
     }
 
     function startReload() {
@@ -1096,7 +1069,7 @@ const WIN_KILLS = 15;
     let ws = null;
     let myId = null;
     let myName = '';
-    let myServerPos = null;
+    let jumpSeq = 0;
     let deadInfo = null;
     let lastBoardJson = '';
     const remotes = new Map();
@@ -1116,7 +1089,6 @@ const WIN_KILLS = 15;
     let myShd = 0;
     let mySp = false;
     let myHp = 100;
-    let jump2Used = false;
     let lastThrowAt = -Infinity;
     let buffLast = '';
     let cdPctLast = -1;
@@ -1713,9 +1685,7 @@ const WIN_KILLS = 15;
             setHpBar(myHp, p.alive !== false);
             damageEl.classList.toggle('low', myHp <= 30 && p.alive !== false);
           }
-          if (Number.isFinite(p.x) && Number.isFinite(p.z)) {
-            myServerPos = { x: p.x, z: p.z };
-          }
+          if (p.alive && !deadInfo) Arena.reconcile(selfPos, p, MAP_PROPS, p.jumpAck === jumpSeq);
           const prevN = myNades;
           const prevS = mySmokes;
           myNades = p.nades | 0;
@@ -1732,7 +1702,6 @@ const WIN_KILLS = 15;
         }
 
         const px = Number.isFinite(p.x) ? p.x : 0;
-        const py = Number.isFinite(p.y) ? p.y : EYE;
         const pz = Number.isFinite(p.z) ? p.z : 0;
         const pry = Number.isFinite(p.ry) ? p.ry : 0;
         const palive = p.alive !== false;
@@ -1767,11 +1736,12 @@ const WIN_KILLS = 15;
         const prev = buf.length ? buf[buf.length - 1] : null;
         const tp = (!palive) || (!!prev && prev.dead) ||
           (!!prev && Math.hypot(px - prev.x, pz - prev.z) > 8);
-        buf.push({ t: performance.now(), x: px, y: py, z: pz, ry: pry, tp, dead: !palive });
+        buf.push({ t: performance.now(), x: px, feetY: p.feetY, z: pz, ry: pry, pt: p.pt,
+          grounded: p.grounded, crouched: p.y < p.feetY + EYE - 0.25, tp, dead: !palive });
         if (buf.length > 40) buf.shift();
 
         if (!r.placed) {
-          r.group.position.set(px, Math.max(0, py - EYE), pz);
+          r.group.position.set(px, p.feetY, pz);
           r.group.rotation.y = pry;
           r.placed = true;
         }
@@ -1828,7 +1798,7 @@ const WIN_KILLS = 15;
           m.add(ring);
           m.position.set(u.x ?? 0, 1, u.z ?? 0);
           scene.add(m);
-          powerMeshes.set(u.id, { mesh: m, halo, beam, ring });
+          powerMeshes.set(u.id, { mesh: m, halo, beam, ring, kind: u.type });
         }
         for (const [id, pm] of powerMeshes) {
           if (!seenP.has(id)) {
@@ -1884,17 +1854,16 @@ const WIN_KILLS = 15;
         }
 
         if (s0.tp || s1.tp || s1.t === s0.t) {
-          r.group.position.set(s1.x, Math.max(0, s1.y - EYE), s1.z);
+          r.group.position.set(s1.x, s1.feetY, s1.z);
           r.group.rotation.y = s1.ry;
           continue;
         }
 
         const alpha = THREE.MathUtils.clamp((rt - s0.t) / (s1.t - s0.t), 0, 1);
-        r.group.position.set(
-          s0.x + (s1.x - s0.x) * alpha,
-          Math.max(0, s0.y + (s1.y - s0.y) * alpha - EYE),
-          s0.z + (s1.z - s0.z) * alpha
-        );
+        const feetY = s0.feetY + (s1.feetY - s0.feetY) * alpha;
+        const pos = { x: s0.x, z: s0.z, feetY: Math.max(s0.feetY, feetY) };
+        Arena.moveHorizontal(pos, (s1.x - s0.x) * alpha, (s1.z - s0.z) * alpha, MAP_PROPS);
+        r.group.position.set(pos.x, Math.max(feetY, Arena.groundHeight(pos.x, pos.z, MAP_PROPS)), pos.z);
         const dYaw = Math.atan2(Math.sin(s1.ry - s0.ry), Math.cos(s1.ry - s0.ry));
         r.group.rotation.y = s0.ry + dYaw * alpha;
         if (r.parts.gun) {
@@ -1905,13 +1874,13 @@ const WIN_KILLS = 15;
         if (!r.lastP) r.lastP = new THREE.Vector3();
         const moved = delta > 0 ? r.group.position.distanceTo(r.lastP) / delta : 0;
         r.lastP.copy(r.group.position);
-        r.anim.crouch += (((s1.y < EYE - 0.25 && !s1.dead) ? 1 : 0) - r.anim.crouch) * Math.min(1, 10 * delta);
+        r.anim.crouch += (((s1.crouched && !s1.dead) ? 1 : 0) - r.anim.crouch) * Math.min(1, 10 * delta);
         animateCharacter(
           r.parts,
           r.anim,
           delta,
           moved > 0.6,
-          s1.y > EYE + 0.15,
+          !s1.grounded,
           r.anim.crouch
         );
         if (moved > 0.6 && !s1.dead) {
@@ -1929,10 +1898,10 @@ const WIN_KILLS = 15;
             }
           }
         }
-        if (r.wasAir && !s1.dead) {
+        if (r.wasAir && s1.grounded && !s1.dead) {
           playNoise({ dur: 0.09, f0: 420, f1: 150, gain: 0.18, pan: panFor(r.group.position) });
         }
-        r.wasAir = s1.y > EYE + 0.15;
+        r.wasAir = !s1.grounded;
       }
     }
 
@@ -1952,7 +1921,8 @@ const WIN_KILLS = 15;
 
         if (msg.type === 'init' && msg.id) {
           myId = msg.id;
-          myServerPos = null;
+          setMap(msg.mapId);
+          placeLocalPlayer(msg);
           return;
         }
 
@@ -2012,7 +1982,8 @@ const WIN_KILLS = 15;
             deadInfo = {
               until: performance.now() + (Number.isFinite(msg.respawnMs) ? msg.respawnMs : 3000)
             };
-            ads = false;
+            clearInput();
+            reloading = false;
             flash(damageEl, 600);
             sfxHurt();
             respawnEl.classList.add('on');
@@ -2027,6 +1998,7 @@ const WIN_KILLS = 15;
         }
 
         if (msg.type === 'pickup' && msg.player === myId) {
+          if (msg.kind === 'AMMO REFILL') refillAmmo();
           showToast('+ ' + msg.kind);
           sfxPickup();
           updateAmmoHud();
@@ -2040,21 +2012,20 @@ const WIN_KILLS = 15;
         }
 
         if (msg.type === 'proj') {
+          if (msg.by === myId) {
+            if (msg.kind === 'grenade') myNades = msg.remaining;
+            else mySmokes = msg.remaining;
+            updateAmmoHud();
+            if (msg.remaining === 0 && itemSel === msg.kind) setSlot(lastWeapon);
+            playNoise({ dur: 0.08, f0: 1300, f1: 500, gain: 0.2 });
+          }
           const m = new THREE.Mesh(
-            new THREE.SphereGeometry(0.11, 10, 8),
+            new THREE.SphereGeometry(ProjectilePhysics.RADIUS, 10, 8),
             new THREE.MeshStandardMaterial({ color: msg.kind === 'grenade' ? 0x37474f : 0x90a4ae })
           );
-          m.position.set(msg.x ?? 0, msg.y ?? 1, msg.z ?? 0);
+          m.position.set(msg.x, msg.y, msg.z);
           scene.add(m);
-          projSim.push({
-            id: msg.id,
-            kind: msg.kind,
-            mesh: m,
-            vx: msg.vx || 0,
-            vy: msg.vy || 0,
-            vz: msg.vz || 0,
-            born: performance.now()
-          });
+          projSim.push({ ...msg, mesh: m, born: performance.now() });
           return;
         }
 
@@ -2089,11 +2060,11 @@ const WIN_KILLS = 15;
           const mat = new THREE.MeshBasicMaterial({ color: 0x78909c, transparent: true, opacity: 0.5 });
           for (let s = 0; s < 10; s++) {
             const ball = new THREE.Mesh(new THREE.SphereGeometry(1.05, 8, 6), mat);
-            ball.position.set((Math.random() - 0.5) * 2.4, Math.random() * 1.3, (Math.random() - 0.5) * 2.4);
+            ball.position.set((Math.random() - 0.5) * 2.4, 0.65 + Math.random() * 1.3, (Math.random() - 0.5) * 2.4);
             ball.scale.setScalar(0.75 + Math.random() * 0.55);
             grp.add(ball);
           }
-          grp.position.set(msg.x ?? 0, 0.8, msg.z ?? 0);
+          grp.position.set(msg.x, msg.y, msg.z);
           scene.add(grp);
           const remainMs = Math.max(0, (msg.until || Date.now()) - Date.now());
           smokeClouds.push({ group: grp, mat, until: performance.now() + remainMs });
@@ -2102,10 +2073,11 @@ const WIN_KILLS = 15;
 
         if (msg.type === 'respawn') {
           if (msg.id === myId) {
-            deadInfo = null;
-            respawnEl.classList.remove('on');
-            switchT = 1;
+            placeLocalPlayer(msg);
             showToast('SPAWN PROTECTION');
+          } else {
+            const r = remotes.get(msg.id);
+            if (r) { r.buffer.length = 0; r.placed = false; }
           }
           return;
         }
@@ -2137,8 +2109,9 @@ const WIN_KILLS = 15;
         netEl.textContent = 'Disconnected';
         netEl.classList.remove('on');
         myId = null;
-        myServerPos = null;
         deadInfo = null;
+        winInfo = null;
+        winEl.classList.add('hidden');
         respawnEl.classList.remove('on');
         for (const id of [...remotes.keys()]) removeRemote(id);
         setTimeout(connect, 2000);
@@ -2149,19 +2122,20 @@ const WIN_KILLS = 15;
 
     function sendInput() {
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
+      const active = canMove();
       euler.setFromQuaternion(camera.quaternion);
       ws.send(JSON.stringify({
         type: 'input',
         keys: {
-          w: !!keys.KeyW,
-          a: !!keys.KeyA,
-          s: !!keys.KeyS,
-          d: !!keys.KeyD
+          w: active && !!keys.KeyW,
+          a: active && !!keys.KeyA,
+          s: active && !!keys.KeyS,
+          d: active && !!keys.KeyD
         },
-        y: +eyeY.toFixed(2),
+        crouch: active ? +crouchT.toFixed(2) : 0,
         ry: +euler.y.toFixed(3),
         pt: +euler.x.toFixed(3),
-        sm: lastEffSm
+        sm: active ? lastEffSm : 1
       }));
     }
 
@@ -2187,12 +2161,10 @@ const WIN_KILLS = 15;
       updateAmmoHud();
       sfxShot(curSlot);
       raycaster.setFromCamera(screenCenter, camera);
-      const o = raycaster.ray.origin;
       const d = raycaster.ray.direction;
       ws.send(JSON.stringify({
         type: 'shoot',
         slot: curSlot,
-        origin: [+o.x.toFixed(3), +o.y.toFixed(3), +o.z.toFixed(3)],
         dir: [+d.x.toFixed(3), +d.y.toFixed(3), +d.z.toFixed(3)]
       }));
       gunKick = 1;
@@ -2216,52 +2188,31 @@ const WIN_KILLS = 15;
       tryShoot();
     });
 
-    function tryThrow(kind) {
-      const count = kind === 'grenade' ? myNades : mySmokes;
-      if (count <= 0) return;
+    function doThrow(kind) {
+      if (!controls.isLocked || invOpen || deadInfo || winInfo || !ws || ws.readyState !== WebSocket.OPEN) return;
       const nowT = performance.now();
       if (nowT - lastThrowAt < 400) return;
-      if (!ws || ws.readyState !== WebSocket.OPEN) return;
-      lastThrowAt = nowT;
-      raycaster.setFromCamera(screenCenter, camera);
-      const o = raycaster.ray.origin;
-      const d = raycaster.ray.direction;
-      ws.send(JSON.stringify({
-        type: 'throw',
-        kind,
-        origin: [+o.x.toFixed(3), +o.y.toFixed(3), +o.z.toFixed(3)],
-        dir: [+d.x.toFixed(3), +d.y.toFixed(3), +d.z.toFixed(3)]
-      }));
-      playNoise({ dur: 0.08, f0: 1300, f1: 500, gain: 0.2 });
-    }
-
-    function doThrow(kind) {
       const count = kind === 'grenade' ? myNades : mySmokes;
       if (count <= 0) {
         sfxDry();
         showToast('NO ' + kind.toUpperCase() + 'S');
         return;
       }
-      tryThrow(kind);
-      if (kind === 'grenade') myNades--; else mySmokes--;
-      updateAmmoHud();
-      playNoise({ dur: 0.08, f0: 1300, f1: 500, gain: 0.2 });
-      const left = kind === 'grenade' ? myNades : mySmokes;
-      if (left <= 0 && itemSel === kind) setSlot(lastWeapon);
+      raycaster.setFromCamera(screenCenter, camera);
+      const d = raycaster.ray.direction;
+      ws.send(JSON.stringify({
+        type: 'throw',
+        kind,
+        dir: [+d.x.toFixed(3), +d.y.toFixed(3), +d.z.toFixed(3)]
+      }));
+      lastThrowAt = nowT;
     }
 
     function tryJump() {
-      if (!(controls.isLocked || invOpen) || deadInfo) return;
-      if (grounded) {
-        vy = JUMP_SPEED;
-        grounded = false;
-        jump2Used = false;
-        playTone({ type: 'sine', f0: 300, f1: 390, dur: 0.06, gain: 0.1 });
-      } else if (!jump2Used && performance.now() < djUntilMs) {
-        vy = JUMP_SPEED * 2;
-        jump2Used = true;
-        playTone({ type: 'sine', f0: 480, f1: 900, dur: 0.11, gain: 0.18 });
-      }
+      if (!canMove() || !Arena.jump(selfPos, performance.now() < djUntilMs)) return;
+      if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'jump', seq: ++jumpSeq }));
+      if (selfPos.jump2Used) playTone({ type: 'sine', f0: 480, f1: 900, dur: 0.11, gain: 0.18 });
+      else playTone({ type: 'sine', f0: 300, f1: 390, dur: 0.06, gain: 0.1 });
     }
     document.addEventListener('mouseup', e => {
       if (e.button === 0) mouseDown = false;
@@ -2269,15 +2220,8 @@ const WIN_KILLS = 15;
     });
     document.addEventListener('contextmenu', e => e.preventDefault());
 
-    connect();
-
-    const dir = new THREE.Vector3();
     const clock = new THREE.Clock();
-    const lim = half - 1.2;
-    let vy = 0;
-    let grounded = true;
-    const selfPos = new THREE.Vector3(0, EYE, ARENA / 2 - 6);
-    let eyeY = EYE;
+    const selfPos = Arena.playerAt(0, ARENA / 2 - 6);
     let crouchT = 0;
     let sprintT = 0;
     let lastEffSm = 1;
@@ -2286,6 +2230,23 @@ const WIN_KILLS = 15;
     let switchT = 1;
     let ftAvg = 16;
     let ftFrames = 0;
+
+    function placeLocalPlayer(p) {
+      Object.assign(selfPos, Arena.playerAt(p.x, p.z));
+      camera.position.set(p.x, EYE, p.z);
+      camera.rotation.set(0, p.ry, 0, 'YXZ');
+      jumpSeq = crouchT = sprintT = recoilPitch = adsT = 0;
+      myNades = mySmokes = mySpd = myShd = djUntilMs = 0;
+      lastEffSm = 1;
+      lastShotAt = -Infinity;
+      deadInfo = null;
+      respawnEl.classList.remove('on');
+      clearInput();
+      setSlot(lastWeapon);
+      refillAmmo();
+    }
+
+    connect();
 
     const domCache = { scope: false, dot: false, cross: '1', gunVis: true, cdOn: false, cdSlot: 0, sp: 5 };
     renderer.setAnimationLoop(() => {
@@ -2303,67 +2264,19 @@ const WIN_KILLS = 15;
           renderer.setPixelRatio(dprLevel);
         }
       }
-      let isMoving = false;
-      if ((controls.isLocked || invOpen) && !deadInfo) {
-        dir.set(
-          (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0), 0,
-          (keys.KeyS ? 1 : 0) - (keys.KeyW ? 1 : 0)
-        );
-        isMoving = dir.lengthSq() > 0;
-        if (isMoving) dir.normalize();
-        const sprinting = (keys.ShiftLeft || keys.ShiftRight) && isMoving && grounded && crouchT < 0.5 && !itemSel;
-        sprintT += ((sprinting ? 1 : 0) - sprintT) * Math.min(1, 8 * delta);
-        lastEffSm = +(1 - 0.35 * adsT - 0.4 * crouchT + 0.45 * sprintT).toFixed(2);
-        const spd = SPEED * lastEffSm;
-        euler.setFromQuaternion(camera.quaternion);
-        const sy = Math.sin(euler.y);
-        const cy = Math.cos(euler.y);
-        const fAmt = -dir.z;
-        const sAmt = dir.x;
-        selfPos.x = THREE.MathUtils.clamp(
-          selfPos.x + ((-sy) * fAmt + cy * sAmt) * spd * delta, -lim, lim
-        );
-        selfPos.z = THREE.MathUtils.clamp(
-          selfPos.z + ((-cy) * fAmt + (-sy) * sAmt) * spd * delta, -lim, lim
-        );
-        const fixed = collideProps(selfPos.x, selfPos.z, 0.55, eyeY - EYE);
-        selfPos.x = fixed[0];
-        selfPos.z = fixed[1];
-        const floorEye = groundHeightAt(selfPos.x, selfPos.z) + EYE;
-        if (!grounded || eyeY > floorEye + 0.001) {
-          vy -= GRAVITY * delta;
-          eyeY += vy * delta;
-          grounded = false;
-        }
-        if (eyeY <= floorEye) {
-          eyeY = floorEye;
-          vy = 0;
-          grounded = true;
-          jump2Used = false;
-        }
+      const active = canMove();
+      const side = active ? Number(!!keys.KeyD) - Number(!!keys.KeyA) : 0;
+      const forward = active ? Number(!!keys.KeyW) - Number(!!keys.KeyS) : 0;
+      const isMoving = side !== 0 || forward !== 0;
+      crouchT += ((active && (keys.ControlLeft || keys.ControlRight) ? 1 : 0) - crouchT) * Math.min(1, 10 * delta);
+      const sprinting = (keys.ShiftLeft || keys.ShiftRight) && isMoving && selfPos.grounded && crouchT < 0.5 && !itemSel;
+      sprintT += ((sprinting ? 1 : 0) - sprintT) * Math.min(1, 8 * delta);
+      lastEffSm = Math.max(0.4, +(1 - 0.35 * adsT - 0.4 * crouchT + 0.45 * sprintT).toFixed(2));
+      euler.setFromQuaternion(camera.quaternion);
+      if (!deadInfo && !winInfo) {
+        Arena.stepPlayer(selfPos, MAP_PROPS, delta, side, forward, euler.y, lastEffSm * (mySpd > 0 ? Arena.BOOST : 1));
       }
-
-      crouchT += (((keys.ControlLeft || keys.ControlRight) && !deadInfo ? 1 : 0) - crouchT) * Math.min(1, 10 * delta);
-      if (grounded && !deadInfo) {
-        const targetEye = EYE - 0.62 * crouchT;
-        eyeY += (targetEye - eyeY) * Math.min(1, 12 * delta);
-      }
-
-      if (myServerPos && !deadInfo) {
-        const ex = myServerPos.x - selfPos.x;
-        const ez = myServerPos.z - selfPos.z;
-        const err = Math.hypot(ex, ez);
-        if (err > 2.5) {
-          selfPos.x = myServerPos.x;
-          selfPos.z = myServerPos.z;
-        } else if (err > 0.0001) {
-          const k = Math.min(1, 6 * delta);
-          selfPos.x += ex * k;
-          selfPos.z += ez * k;
-        }
-      }
-
-      camera.position.set(selfPos.x, eyeY, selfPos.z);
+      camera.position.set(selfPos.x, Arena.eyeHeight(selfPos, crouchT), selfPos.z);
       if (shake > 0.001) {
         camera.position.x += (Math.random() - 0.5) * shake * 0.25;
         camera.position.y += (Math.random() - 0.5) * shake * 0.2;
@@ -2480,16 +2393,8 @@ const WIN_KILLS = 15;
 
       for (let i = projSim.length - 1; i >= 0; i--) {
         const pj = projSim[i];
-        pj.vy -= 22 * delta;
-        pj.mesh.position.x += pj.vx * delta;
-        pj.mesh.position.y += pj.vy * delta;
-        pj.mesh.position.z += pj.vz * delta;
-        if (pj.mesh.position.y < 0.13) {
-          pj.mesh.position.y = 0.13;
-          pj.vy *= -0.35;
-          pj.vx *= 0.7;
-          pj.vz *= 0.7;
-        }
+        ProjectilePhysics.advance(pj, now - pj.born, MAP_PROPS, half);
+        pj.mesh.position.set(pj.x, pj.y, pj.z);
         if (now - pj.born > 3000) {
           scene.remove(pj.mesh);
           projSim.splice(i, 1);
@@ -2577,7 +2482,7 @@ const WIN_KILLS = 15;
 
       const off = adsOffset();
       const bobAmp = 1 - 0.7 * adsT;
-      if (isMoving && grounded) bobT += delta * (11 + sprintT * 5);
+      if (isMoving && selfPos.grounded) bobT += delta * (11 + sprintT * 5);
 
       const stepPhase = Math.floor(bobT / Math.PI);
       if (stepPhase !== lastStepPhase) {

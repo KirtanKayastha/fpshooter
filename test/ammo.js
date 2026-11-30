@@ -1,66 +1,26 @@
 'use strict';
 
-const { spawn } = require('child_process');
-const WebSocket = require('ws');
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { connect, point, startServer } = require('../test-support/live-server');
 
-const PORT = 8094;
+test('a full rifle magazine is followed by a reload gap', { timeout: 15000 }, async t => {
+  const host = await startServer(t, [...point(8, -24), 0]);
+  const client = connect(t, host);
+  const { id, x, z } = await client.next('init');
+  const shot = { type: 'shoot', slot: 1, origin: [x, 1.7, z], dir: [0, 0, -1] };
+  const timer = setInterval(() => client.send(shot), 130);
+  t.after(() => clearInterval(timer));
 
-const child = spawn(process.execPath, ['server/server.js'], {
-  env: { ...process.env, PORT: String(PORT) },
-  stdio: 'ignore'
+  const times = [];
+  while (times.length < 32) {
+    const msg = await client.next('shot');
+    assert.equal(msg.by, id);
+    assert.equal(msg.slot, 1);
+    times.push(performance.now());
+  }
+  const cadence = times[29] - times[28];
+  const reload = times[30] - times[29];
+  assert.ok(cadence < 500, `pre-reload cadence was ${cadence} ms`);
+  assert.ok(reload >= 1400 && reload < 3000, `reload gap was ${reload} ms`);
 });
-
-let finished = false;
-let fireTimer = null;
-function finish(ok, label) {
-  if (finished) return;
-  finished = true;
-  if (fireTimer) clearInterval(fireTimer);
-  child.kill();
-  console.log((ok ? 'PASS' : 'FAIL') + (label ? ': ' + label : ''));
-  process.exit(ok ? 0 : 1);
-}
-
-setTimeout(() => finish(false, 'timeout'), 15000);
-
-(async () => {
-  await new Promise(r => setTimeout(r, 1200));
-
-  const ws = new WebSocket(`ws://localhost:${PORT}`);
-  ws.on('error', e => finish(false, 'ws error: ' + e.message));
-
-  let myId = null;
-  let shotTimes = [];
-
-  ws.on('message', raw => {
-    let msg;
-    try { msg = JSON.parse(raw); } catch { return; }
-
-    if (msg.type === 'init') {
-      myId = msg.id;
-      console.log('init OK, id=' + myId);
-      fireTimer = setInterval(() => {
-        if (shotTimes.length >= 32) {
-          const preGap = shotTimes[29] - shotTimes[28];
-          const reloadGap = shotTimes[30] - shotTimes[29];
-          const ok = reloadGap >= 1400 && reloadGap < 3000 && preGap < 500;
-          console.log('accepted shots=' + shotTimes.length);
-          console.log('pre-reload cadence=' + Math.round(preGap) + 'ms (fast, auto)');
-          console.log('reload gap=' + Math.round(reloadGap) + 'ms (expect ~1630)');
-          return finish(ok);
-        }
-        ws.send(JSON.stringify({
-          type: 'shoot',
-          slot: 1,
-          origin: [0, 1.7, 0],
-          dir: [0, 0, -1]
-        }));
-      }, 130);
-      return;
-    }
-
-    if (msg.type === 'shot' && msg.by === myId && msg.slot === 1) {
-      shotTimes.push(Date.now());
-    }
-  });
-})().catch(e => finish(false, e.message));

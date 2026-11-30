@@ -1,154 +1,46 @@
 'use strict';
 
-const { spawn } = require('child_process');
-const WebSocket = require('ws');
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { connect, point, startServer } = require('../test-support/live-server');
 
-const PORT = 8096;
+for (const [kind, typeDraw] of [['grenade', 0.2], ['smoke', 0.35]]) {
+  test(`${kind} pickup updates inventory and produces its projectile and effect`, { timeout: 25000 }, async t => {
+    // The pickup is six metres east of the player, along an unobstructed lane.
+    const host = await startServer(t, [...point(18, -24), 0, typeDraw, ...point(24, -24)]);
+    const client = connect(t, host, { room: 'pickup', map: 1 });
+    const { id, x, z } = await client.next('init');
+    assert.deepEqual([x, z], [18, -24]);
+    const inventory = kind === 'grenade' ? 'nades' : 'smokes';
 
-const child = spawn(process.execPath, ['server/server.js'], {
-  env: { ...process.env, PORT: String(PORT) },
-  stdio: 'inherit'
-});
+    const spawn = await client.next('pickupSpawn');
+    assert.equal(spawn.kind, kind.toUpperCase());
+    const before = await client.next('snapshot');
+    assert.equal(before.players.find(p => p.id === id)[inventory], 0);
+    const target = before.powerups.find(u => u.id === spawn.id);
+    assert.deepEqual([target.type, target.x, target.z], [kind, 24, -24]);
+    client.send({ type: 'input', keys: { d: true }, ry: 0 });
 
-let finished = false;
-let inputTimer = null;
+    const pickup = await client.next('pickup');
+    assert.deepEqual([pickup.id, pickup.player, pickup.kind], [spawn.id, id, spawn.kind]);
+    client.send({ type: 'input', keys: {}, ry: 0 });
+    const after = await client.next('snapshot');
+    const player = after.players.find(p => p.id === id);
+    assert.equal(player[inventory], 1);
+    assert.ok(Math.hypot(player.x - target.x, player.z - target.z) <= 1.41, 'pickup exceeds radius including snapshot rounding');
+    assert.ok(!after.powerups.some(u => u.id === pickup.id));
 
-function finish(ok, label) {
-  if (finished) return;
-  finished = true;
-  if (inputTimer) clearInterval(inputTimer);
-  child.kill();
-  console.log((ok ? 'PASS' : 'FAIL') + (label ? ': ' + label : ''));
-  process.exit(ok ? 0 : 1);
-}
-
-setTimeout(() => finish(false, 'timeout'), 60000);
-
-(async () => {
-  await new Promise(r => setTimeout(r, 1200));
-
-  const ws = new WebSocket(`ws://localhost:${PORT}/?putype=grenade`);
-  ws.on('error', e => finish(false, 'ws error: ' + e.message));
-
-  const st = {
-    id: null,
-    x: null,
-    z: null,
-    nades: 0,
-    smokes: 0,
-    pickedUp: false,
-    threw: null,
-    sawProj: false,
-    sawBoom: false,
-    sawSmoke: false
-  };
-
-  function sendInput(target) {
-    if (!Number.isFinite(st.x) || !target) return;
-    const dx = target.x - st.x;
-    const dz = target.z - st.z;
-    if (Math.hypot(dx, dz) < 1.0) {
-      ws.send(JSON.stringify({ type: 'input', keys: {}, ry: 0 }));
-      return;
-    }
-    const l = Math.hypot(dx, dz) || 1;
-    const ry = Math.atan2(-dx / l, -dz / l);
-    ws.send(JSON.stringify({ type: 'input', keys: { w: true }, ry: +ry.toFixed(3) }));
-  }
-
-  inputTimer = setInterval(() => {
-    if (ws.readyState === WebSocket.OPEN && st.id && st.targetPu) sendInput(st.targetPu);
-  }, 40);
-
-  ws.on('message', raw => {
-    let msg;
-    try { msg = JSON.parse(raw); } catch { return; }
-
-    if (msg.type === 'init') {
-      st.id = msg.id;
-      console.log('init OK, id=' + msg.id);
-      return;
-    }
-
-    if (msg.type === 'snapshot') {
-      for (const p of msg.players) {
-        if (p.id !== st.id) continue;
-        st.x = p.x;
-        st.z = p.z;
-        st.nades = p.nades | 0;
-        st.smokes = p.smokes | 0;
-      }
-      const pus = Array.isArray(msg.powerups) ? msg.powerups : [];
-      if (pus.length > 0 && !st.targetPu) {
-        st.targetPu = pus.reduce((best, u) =>
-          !best || Math.hypot(u.x - st.x, u.z - st.z) < Math.hypot(best.x - st.x, best.z - st.z) ? u : best
-        , null);
-      }
-      if (st.pickedUp && !st.threw) {
-        if (st.nades > 0) {
-          st.threw = 'grenade';
-          ws.send(JSON.stringify({
-            type: 'throw', kind: 'grenade',
-            origin: [st.x, 1.7, st.z], dir: [0, 0.25, -1]
-          }));
-          console.log('threw grenade');
-        } else if (st.smokes > 0) {
-          st.threw = 'smoke';
-          ws.send(JSON.stringify({
-            type: 'throw', kind: 'smoke',
-            origin: [st.x, 1.7, st.z], dir: [0, 0.25, -1]
-          }));
-          console.log('threw smoke');
-        }
-      }
-      return;
-    }
-
-    if (msg.type === 'pickup' && msg.player === st.id) {
-      if (/GRENADE|SMOKE/.test(msg.kind)) {
-        st.pickedUp = true;
-        console.log('picked up throwable: ' + msg.kind);
-      } else {
-        console.log('picked up ' + msg.kind + ', seeking throwable');
-        st.targetPu = null;
-      }
-      return;
-    }
-
-    if (msg.type === 'proj') {
-      st.sawProj = true;
-      console.log('projectile spawned (' + msg.kind + ')');
-      return;
-    }
-
-    if (msg.type === 'explosion') {
-      st.sawBoom = true;
-      console.log('explosion broadcast at ' + msg.x + ',' + msg.z);
-      return;
-    }
-
-    if (msg.type === 'smoke') {
-      st.sawSmoke = true;
-      console.log('smoke cloud placed at ' + msg.x + ',' + msg.z);
-      return;
-    }
+    client.send({ type: 'throw', kind, dir: [0, 0.25, -1] });
+    const projectile = await client.next('proj');
+    assert.ok(projectile.id);
+    assert.deepEqual([projectile.kind, projectile.by, projectile.remaining], [kind, id, 0]);
+    const thrown = await client.next('snapshot');
+    const owner = thrown.players.find(p => p.id === id);
+    assert.equal(owner[inventory], 0);
+    assert.ok(Math.hypot(projectile.x - owner.x, projectile.y - owner.y, projectile.z - owner.z) < 0.02,
+      'projectile must start at the stopped player');
+    const effect = await client.next(kind === 'grenade' ? 'explosion' : 'smoke');
+    assert.equal(effect.pid, projectile.id);
+    assert.ok([effect.x, effect.y, effect.z].every(Number.isFinite));
   });
-
-  const evalTimer = setInterval(() => {
-    if (!(st.pickedUp && st.threw)) return;
-    const needProj = true;
-    const resultOk =
-      needProj === st.sawProj &&
-      (st.threw === 'grenade' ? st.sawBoom : st.sawSmoke);
-    if (!resultOk && Date.now() - (st.throwAt || Date.now()) < 2600) return;
-    clearInterval(evalTimer);
-    console.log(
-      'pickedUp=' + st.pickedUp +
-      ' threw=' + st.threw +
-      ' proj=' + st.sawProj +
-      ' boom=' + st.sawBoom +
-      ' smoke=' + st.sawSmoke
-    );
-    finish(resultOk, 'powerup pickup -> throw -> server physics chain');
-  }, 200);
-})().catch(e => finish(false, e.message));
+}

@@ -11,12 +11,12 @@ const path = require('path');
 const http = require('http');
 const express = require('express');
 const { WebSocketServer } = require('ws');
+const ProjectilePhysics = require('../public/js/projectile');
+const Arena = require('../public/js/arena');
 
 const PORT = process.env.PORT || 8080;
-const ARENA_HALF = 30;
-const MOVE_LIMIT = ARENA_HALF - 1.2;
+const { HALF: ARENA_HALF, MAP_LAYOUTS } = Arena;
 const TICK_HZ = 30;
-const PLAYER_SPEED = 14;
 const SHOOT_RANGE = 50;
 const MAX_HP = 100;
 const WEAPONS = {
@@ -33,39 +33,6 @@ const DJ_DURATION_MS = 5000;
 const SPEED_DURATION_MS = 20000;
 const SHIELD_DURATION_MS = 15000;
 const SPAWN_PROTECT_MS = 2000;
-
-const MAP_LAYOUTS = {
-  1: [
-    [0, 0, 6, 6, 1.1],
-    [-10, -10, 2.4, 2.4, 2.2],
-    [10, -10, 2.4, 2.4, 2.2],
-    [-10, 10, 2.4, 2.4, 2.2],
-    [10, 10, 2.4, 2.4, 2.2],
-    [0, -14, 8, 1.2, 2.4],
-    [0, 14, 8, 1.2, 2.4],
-    [-19, 0, 1.2, 9, 2.4],
-    [19, 0, 1.2, 9, 2.4],
-    [-14, -20, 2, 2, 1.1],
-    [14, -20, 2, 2, 1.1],
-    [-14, 20, 2, 2, 1.1],
-    [14, 20, 2, 2, 1.1]
-  ],
-  2: [
-    [0, 0, 3, 3, 4],
-    [-12, -6, 5, 1.2, 2.4],
-    [12, 6, 5, 1.2, 2.4],
-    [-6, 12, 1.2, 5, 2.4],
-    [6, -12, 1.2, 5, 2.4],
-    [-16, -16, 3, 3, 1.1],
-    [16, -16, 3, 3, 1.1],
-    [-16, 16, 3, 3, 1.1],
-    [16, 16, 3, 3, 1.1],
-    [-20, 0, 1.2, 8, 2.2],
-    [20, 0, 1.2, 8, 2.2],
-    [0, -20, 10, 1.2, 2.2],
-    [0, 20, 10, 1.2, 2.2]
-  ]
-};
 
 function rayAABB(o, d, b) {
   const minX = b[0] - b[2] / 2;
@@ -84,7 +51,7 @@ function rayAABB(o, d, b) {
   const tMin = Math.max(Math.min(tx1, tx2), Math.min(tz1, tz2), Math.min(ty1, ty2));
   const tMax = Math.min(Math.max(tx1, tx2), Math.max(tz1, tz2), Math.max(ty1, ty2));
   if (tMax < 0 || tMin > tMax) return Infinity;
-  return tMin > 0.001 ? tMin : Infinity;
+  return Math.max(0, tMin);
 }
 
 function propWallDist(origin, dir, maxDist, props) {
@@ -109,12 +76,13 @@ const PU_LABELS = {
 
 const rooms = new Map();
 
-function getRoom(name, props) {
+function getRoom(name, mapId) {
   let r = rooms.get(name);
   if (!r) {
     r = {
       name,
-      props: props || MAP_LAYOUTS[1],
+      mapId,
+      props: MAP_LAYOUTS[mapId],
       players: new Map(),
       pickups: new Map(),
       projectiles: [],
@@ -139,37 +107,18 @@ function broadcast(room, msg) {
 function addBots(room, n, diff) {
   for (let i = 0; i < n; i++) {
     const id = 'b' + ++nextId;
-    const s = randomSpawn();
     const bot = {
       id,
       ws: null,
       isBot: true,
       diff: diff === 'easy' || diff === 'hard' ? diff : 'normal',
       name: 'BOT-' + (i + 1),
-      x: s.x,
-      y: 1.7,
-      z: s.z,
-      ry: s.ry,
-      pt: 0,
-      sm: 1,
-      keys: { w: false, a: false, s: false, d: false },
-      hp: MAX_HP,
-      alive: true,
       kills: 0,
       deaths: 0,
-      deadUntil: 0,
-      spawnUntil: Date.now() + SPAWN_PROTECT_MS,
-      mag: { 1: WEAPONS[1].mag, 2: WEAPONS[2].mag, 5: WEAPONS[5].mag },
-      reload: null,
-      djUntil: 0,
-      speedUntil: 0,
-      shieldUntil: 0,
-      nades: 0,
-      smokes: 0,
-      lastShot: 0,
       nextThink: 0,
       strafeSeed: Math.random() * 100
     };
+    spawnPlayer(bot, room);
     room.players.set(id, bot);
   }
 }
@@ -193,7 +142,7 @@ function updateBot(bot, room, dt, now) {
     }
   }
   if (!target) {
-    bot.keys.w = false;
+    bot.keys.w = bot.keys.s = bot.keys.a = bot.keys.d = false;
     return;
   }
   const dx = target.x - bot.x;
@@ -217,7 +166,7 @@ function updateBot(bot, room, dt, now) {
     if (dYaw > -0.22 && dYaw < 0.22 && dist < 42) {
       let dir = normalize3([dx / dist + (Math.random() - 0.5) * diffCfg.err, (Math.random() - 0.5) * diffCfg.err * 0.5, dz / dist + (Math.random() - 0.5) * diffCfg.err]);
       if (dir && propWallDist([bot.x, bot.y, bot.z], dir, dist, room.props) >= dist - 0.2) {
-        handleShoot(bot, { slot: bot.weaponSlot || 1, origin: [round2(bot.x), round2(bot.y), round2(bot.z)], dir }, room);
+        handleShoot(bot, { slot: bot.weaponSlot || 1, dir }, room);
       }
     }
   }
@@ -235,13 +184,15 @@ let nextId = 1;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const round2 = v => Math.round(v * 100) / 100;
 
-function randomSpawn() {
-  const lim = ARENA_HALF - 4;
-  return {
-    x: round2((Math.random() * 2 - 1) * lim),
-    z: round2((Math.random() * 2 - 1) * lim),
-    ry: round2(Math.random() * Math.PI * 2)
-  };
+function spawnPlayer(p, room, now = Date.now()) {
+  const { x, z } = Arena.spawnPoint(room.props);
+  Object.assign(p, Arena.playerAt(x, z), {
+    ry: round2(Math.random() * Math.PI * 2), pt: 0, y: Arena.EYE, crouch: 0, sm: 1, jumpAck: 0,
+    keys: { w: false, a: false, s: false, d: false },
+    alive: true, hp: MAX_HP, deadUntil: 0, spawnUntil: now + SPAWN_PROTECT_MS,
+    mag: { 1: WEAPONS[1].mag, 2: WEAPONS[2].mag, 5: WEAPONS[5].mag },
+    reload: null, lastShot: 0, djUntil: 0, speedUntil: 0, shieldUntil: 0, nades: 0, smokes: 0
+  });
 }
 
 function readVec3(v) {
@@ -274,39 +225,12 @@ function falloff(dist, w) {
   return 1 - k * (1 - w.fallMin);
 }
 
-function simulate(player, dt) {
-  if (!player.alive) return;
-  const fz = (player.keys.w ? 1 : 0) - (player.keys.s ? 1 : 0);
-  const sx = (player.keys.d ? 1 : 0) - (player.keys.a ? 1 : 0);
-  if (fz === 0 && sx === 0) return;
-  let dx = -Math.sin(player.ry) * fz + Math.cos(player.ry) * sx;
-  let dz = -Math.cos(player.ry) * fz - Math.sin(player.ry) * sx;
-  const len = Math.hypot(dx, dz);
-  if (len > 0) {
-    dx /= len;
-    dz /= len;
-  }
-  player.x = clamp(player.x + dx * PLAYER_SPEED * dt, -MOVE_LIMIT, MOVE_LIMIT);
-  player.z = clamp(player.z + dz * PLAYER_SPEED * dt, -MOVE_LIMIT, MOVE_LIMIT);
-}
-
-function simulate(player, dt) {
-  if (!player.alive) return;
-  const fz = (player.keys.w ? 1 : 0) - (player.keys.s ? 1 : 0);
-  const sx = (player.keys.d ? 1 : 0) - (player.keys.a ? 1 : 0);
-  if (fz === 0 && sx === 0) return;
-  let dx = -Math.sin(player.ry) * fz + Math.cos(player.ry) * sx;
-  let dz = -Math.cos(player.ry) * fz - Math.sin(player.ry) * sx;
-  const len = Math.hypot(dx, dz);
-  if (len > 0) {
-    dx /= len;
-    dz /= len;
-  }
-  let mult = player.sm || 1;
-  if (player.speedUntil && Date.now() < player.speedUntil) mult *= 1.35;
-  const spd = PLAYER_SPEED * mult;
-  player.x = clamp(player.x + dx * spd * dt, -MOVE_LIMIT, MOVE_LIMIT);
-  player.z = clamp(player.z + dz * spd * dt, -MOVE_LIMIT, MOVE_LIMIT);
+function simulate(p, room, dt, now) {
+  if (!p.alive || room.matchEndsAt) return;
+  const side = Number(p.keys.d) - Number(p.keys.a);
+  const forward = Number(p.keys.w) - Number(p.keys.s);
+  Arena.stepPlayer(p, room.props, dt, side, forward, p.ry, p.sm * (now < p.speedUntil ? Arena.BOOST : 1));
+  p.y = Arena.eyeHeight(p, p.crouch);
 }
 
 function killPlayer(victim, killerId, room) {
@@ -339,20 +263,8 @@ function killPlayer(victim, killerId, room) {
 function resetMatch(room) {
   room.matchEndsAt = 0;
   for (const p of room.players.values()) {
-    p.kills = 0;
-    p.deaths = 0;
-    p.hp = MAX_HP;
-    p.alive = true;
-    p.spawnUntil = 0;
-    const s = randomSpawn();
-    p.x = s.x;
-    p.z = s.z;
-    p.ry = s.ry;
-    p.mag = { 1: WEAPONS[1].mag, 2: WEAPONS[2].mag, 5: WEAPONS[5].mag };
-    p.reload = null;
-    p.djUntil = 0;
-    p.nades = 0;
-    p.smokes = 0;
+    p.kills = p.deaths = p.streak = 0;
+    spawnPlayer(p, room);
     room.broadcast({ type: 'respawn', id: p.id, x: p.x, z: p.z, ry: p.ry });
   }
   room.broadcast({ type: 'reset' });
@@ -378,9 +290,9 @@ function handleShoot(player, msg, room) {
 
   if (now - player.lastShot < weapon.cd) return;
 
-  const origin = readVec3(msg.origin);
+  const origin = [player.x, player.y, player.z];
   const rawDir = readVec3(msg.dir);
-  if (!origin || !rawDir) return;
+  if (!rawDir) return;
   const dir = normalize3(rawDir);
   if (!dir) return;
 
@@ -400,7 +312,7 @@ function handleShoot(player, msg, room) {
   const hitAcc = new Map();
   const rightX = -dir[2];
   const rightZ = dir[0];
-  let wallT = propWallDist(origin, dir, RANGE, room.props);
+  const wallT = propWallDist(origin, dir, RANGE, room.props);
 
   for (let i = 0; i < pellets; i++) {
     let pd = dir;
@@ -417,6 +329,7 @@ function handleShoot(player, msg, room) {
       if (!pd) continue;
     }
 
+    const pelletLimit = pd === dir ? wallT : propWallDist(origin, pd, RANGE, room.props);
     for (const other of room.players.values()) {
       if (other.id === player.id || !other.alive) continue;
       if (Date.now() < other.spawnUntil) continue;
@@ -426,7 +339,7 @@ function handleShoot(player, msg, room) {
       let isHead = false;
       if (th >= 0 && th <= RANGE) { t = th; isHead = true; }
       if (tb >= 0 && tb <= RANGE && (t < 0 || tb < t)) { t = tb; isHead = false; }
-      if (t < 0 || t > Math.min(RANGE, wallT)) continue;
+      if (t < 0 || t > pelletLimit) continue;
       const acc = hitAcc.get(other.id) || { other, dmg: 0, head: false, t: Infinity };
       acc.dmg += isHead ? weapon.headDmg : weapon.bodyDmg;
       acc.head = acc.head || isHead;
@@ -488,7 +401,7 @@ wss.on('connection', (ws, req) => {
   const url = new URL(req.url, 'http://localhost');
   const roomName = (url.searchParams.get('room') || 'global').replace(/[^\w-]/g, '').slice(0, 16) || 'global';
   const mapParam = parseInt(url.searchParams.get('map'), 10);
-  const room = getRoom(roomName, MAP_LAYOUTS[mapParam] || MAP_LAYOUTS[1]);
+  const room = getRoom(roomName, MAP_LAYOUTS[mapParam] ? mapParam : 1);
   const diffParam = (url.searchParams.get('diff') || 'normal').toLowerCase();
   const botsParam = parseInt(url.searchParams.get('bots'), 10);
   if (Number.isFinite(botsParam) && botsParam > 0 && room.players.size <= 1 && !room.botsAdded) {
@@ -502,35 +415,10 @@ wss.on('connection', (ws, req) => {
   }
 
   const id = 'p' + nextId++;
-  const spawn = randomSpawn();
-  const player = {
-    id,
-    ws,
-    name: '',
-    x: spawn.x,
-    y: 1.7,
-    z: spawn.z,
-    ry: spawn.ry,
-    pt: 0,
-    sm: 1,
-    keys: { w: false, a: false, s: false, d: false },
-    hp: MAX_HP,
-    alive: true,
-    kills: 0,
-    deaths: 0,
-    deadUntil: 0,
-    spawnUntil: Date.now() + SPAWN_PROTECT_MS,
-    mag: { 1: WEAPONS[1].mag, 2: WEAPONS[2].mag, 5: WEAPONS[5].mag },
-    reload: null,
-    djUntil: 0,
-    speedUntil: 0,
-    shieldUntil: 0,
-    nades: 0,
-    smokes: 0,
-    lastShot: 0
-  };
+  const player = { id, ws, name: '', kills: 0, deaths: 0 };
+  spawnPlayer(player, room);
   room.players.set(id, player);
-  ws.send(JSON.stringify({ type: 'init', id }));
+  ws.send(JSON.stringify({ type: 'init', id, mapId: room.mapId, x: player.x, z: player.z, ry: player.ry }));
 
   ws.on('message', raw => {
     let msg;
@@ -545,10 +433,16 @@ wss.on('connection', (ws, req) => {
         player.keys.s = !!msg.keys.s;
         player.keys.d = !!msg.keys.d;
       }
-      if (Number.isFinite(msg.y)) player.y = clamp(msg.y, 0.8, 2.6);
+      if (Number.isFinite(msg.crouch)) player.crouch = clamp(msg.crouch, 0, 1);
       if (Number.isFinite(msg.ry)) player.ry = msg.ry;
       if (Number.isFinite(msg.pt)) player.pt = clamp(msg.pt, -1.5, 1.5);
       if (Number.isFinite(msg.sm)) player.sm = clamp(msg.sm, 0.4, 1.5);
+      return;
+    }
+
+    if (msg.type === 'jump') {
+      if (Number.isSafeInteger(msg.seq)) player.jumpAck = msg.seq;
+      if (player.alive && !room.matchEndsAt) Arena.jump(player, Date.now() < player.djUntil);
       return;
     }
 
@@ -577,31 +471,19 @@ wss.on('connection', (ws, req) => {
     }
 
     if (msg.type === 'throw') {
-      if (!player.alive) return;
-      const kind = msg.kind === 'smoke' ? 'smoke' : 'grenade';
+      const kind = msg.kind;
+      if (!player.alive || room.matchEndsAt || (kind !== 'grenade' && kind !== 'smoke')) return;
       const countKey = kind === 'smoke' ? 'smokes' : 'nades';
       if ((player[countKey] || 0) <= 0) return;
-      const origin = readVec3(msg.origin);
       const rawDir = readVec3(msg.dir);
-      if (!origin || !rawDir) return;
-      const dir = normalize3(rawDir);
+      const dir = rawDir && normalize3(rawDir);
       if (!dir) return;
+      const state = ProjectilePhysics.launch(player, dir, room.props, ARENA_HALF);
+      if (!state) return;
       player[countKey]--;
       const id = 'j' + room.nextPickupId++;
-      const vx = dir[0] * 15;
-      const vy = dir[1] * 15 + 4;
-      const vz = dir[2] * 15;
-      room.projectiles.push({
-        id,
-        kind,
-        owner: player.id,
-        x: round2(origin[0] + dir[0] * 0.6),
-        y: Math.max(0.35, origin[1]),
-        z: round2(origin[2] + dir[2] * 0.6),
-        vx, vy, vz,
-        born: Date.now()
-      });
-      room.broadcast({ type: 'proj', id, kind, x: room.projectiles.at(-1).x, y: room.projectiles.at(-1).y, z: room.projectiles.at(-1).z, vx, vy, vz });
+      room.projectiles.push({ id, kind, owner: player.id, born: Date.now(), ...state });
+      room.broadcast({ type: 'proj', id, kind, by: player.id, remaining: player[countKey], ...state });
       return;
     }
   });
@@ -609,6 +491,7 @@ wss.on('connection', (ws, req) => {
   ws.on('close', () => {
     room.players.delete(id);
     room.broadcast({ type: 'leave', id });
+    if (![...room.players.values()].some(p => !p.isBot)) rooms.delete(room.name);
   });
 });
 
@@ -648,24 +531,15 @@ setInterval(() => {
     if (room.matchEndsAt && now >= room.matchEndsAt) resetMatch(room);
 
     for (const p of room.players.values()) {
-      if (!p.alive && now >= p.deadUntil) {
-        const spawn = randomSpawn();
-        p.alive = true;
-        p.hp = MAX_HP;
-        p.x = spawn.x;
-        p.z = spawn.z;
-        p.ry = spawn.ry;
-        p.spawnUntil = now + SPAWN_PROTECT_MS;
-        p.mag = { 1: WEAPONS[1].mag, 2: WEAPONS[2].mag, 5: WEAPONS[5].mag };
-        p.reload = null;
-        p.djUntil = 0;
-        p.speedUntil = 0;
-        p.shieldUntil = 0;
-        p.nades = 0;
-        p.smokes = 0;
+      if (!room.matchEndsAt && !p.alive && now >= p.deadUntil) {
+        spawnPlayer(p, room, now);
         room.broadcast({ type: 'respawn', id: p.id, x: p.x, z: p.z, ry: p.ry });
       }
-      simulate(p, dt);
+      if (p.reload && now >= p.reload.readyAt) {
+        p.mag[p.reload.slot] = WEAPONS[p.reload.slot].mag;
+        p.reload = null;
+      }
+      simulate(p, room, dt, now);
     }
 
     for (const p of [...room.players.values()]) {
@@ -677,12 +551,10 @@ setInterval(() => {
         room.nextPickupAt = now + PICKUP_INTERVAL_MS;
         const type = room.forceType || PICKUP_TYPES[Math.floor(Math.random() * PICKUP_TYPES.length)];
         room.forceType = null;
-        const lim = ARENA_HALF - 4;
         const u = {
           id: 'u' + room.nextPickupId++,
           type,
-          x: round2((Math.random() * 2 - 1) * lim),
-          z: round2((Math.random() * 2 - 1) * lim)
+          ...Arena.spawnPoint(room.props)
         };
         room.pickups.set(u.id, u);
         room.broadcast({ type: 'pickupSpawn', id: u.id, kind: PU_LABELS[type], x: u.x, z: u.z });
@@ -695,7 +567,7 @@ setInterval(() => {
       for (const p of room.players.values()) {
         if (!p.alive) continue;
         for (const [uid, u] of room.pickups) {
-          if (Math.hypot(p.x - u.x, p.z - u.z) < 1.4) {
+          if (Math.hypot(p.x - u.x, p.feetY, p.z - u.z) < 1.4) {
             room.pickups.delete(uid);
             let label = PU_LABELS[u.type];
             if (u.type === 'doublejump') { p.djUntil = now + DJ_DURATION_MS; }
@@ -718,25 +590,15 @@ setInterval(() => {
 
     for (let i = room.projectiles.length - 1; i >= 0; i--) {
       const pr = room.projectiles[i];
-      const age = now - pr.born;
-      pr.vy -= 22 * dt;
-      pr.x += pr.vx * dt;
-      pr.y += pr.vy * dt;
-      pr.z += pr.vz * dt;
-      if (pr.y < 0.15) { pr.y = 0.15; pr.vy *= -0.35; pr.vx *= 0.7; pr.vz *= 0.7; }
-      if (pr.x < -MOVE_LIMIT || pr.x > MOVE_LIMIT) { pr.vx *= -0.6; pr.x = clamp(pr.x, -MOVE_LIMIT, MOVE_LIMIT); }
-      if (pr.z < -MOVE_LIMIT || pr.z > MOVE_LIMIT) { pr.vz *= -0.6; pr.z = clamp(pr.z, -MOVE_LIMIT, MOVE_LIMIT); }
-      if (pr.kind === 'grenade' && age > 1600) {
+      if (!ProjectilePhysics.advance(pr, now - pr.born, room.props, ARENA_HALF)) continue;
+      if (pr.kind === 'grenade') {
         explodeGrenade(pr, room);
-        room.projectiles.splice(i, 1);
-        continue;
-      }
-      if (pr.kind === 'smoke' && ((pr.y <= 0.25 && Math.abs(pr.vy) < 3) || age > 2500)) {
-        const cloud = { id: pr.id, x: round2(pr.x), y: 0.9, z: round2(pr.z), until: Date.now() + 9000 };
+      } else {
+        const cloud = { id: pr.id, x: round2(pr.x), y: round2(pr.y), z: round2(pr.z), until: now + 9000 };
         room.smokes.push(cloud);
-        room.broadcast({ type: 'smoke', pid: pr.id, id: cloud.id, x: cloud.x, z: cloud.z, until: cloud.until });
-        room.projectiles.splice(i, 1);
+        room.broadcast({ type: 'smoke', pid: pr.id, ...cloud });
       }
+      room.projectiles.splice(i, 1);
     }
 
     for (let i = room.smokes.length - 1; i >= 0; i--) {
@@ -750,7 +612,12 @@ setInterval(() => {
       list.push({
         id: p.id,
         x: round2(p.x),
-        y: p.y,
+        y: round2(p.y),
+        feetY: round2(p.feetY),
+        vy: round2(p.vy),
+        grounded: p.grounded,
+        jump2Used: p.jump2Used,
+        jumpAck: p.jumpAck,
         z: round2(p.z),
         ry: round2(p.ry),
         pt: round2(p.pt ?? 0),
@@ -778,16 +645,6 @@ setInterval(() => {
       board,
       powerups: [...room.pickups.values()].map(u => ({ id: u.id, type: u.type, x: u.x, z: u.z }))
     });
-
-    if (
-      room.players.size === 0 &&
-      room.projectiles.length === 0 &&
-      room.pickups.size === 0 &&
-      room.smokes.length === 0 &&
-      !room.matchEndsAt
-    ) {
-      rooms.delete(room.name);
-    }
   }
 }, Math.round(1000 / TICK_HZ));
 
