@@ -145,50 +145,37 @@
       this.bounds = { min: this.root.min, max: this.root.max };
     }
 
-    static fromGLB(input) {
-      const bytes = ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : new Uint8Array(input);
-      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      const u32 = at => view.getUint32(at, true);
-      if (bytes.length < 20 || u32(0) !== 0x46546c67 || u32(4) !== 2 || u32(8) !== bytes.length) throw new Error('Invalid arena GLB');
-      let doc, binary, binLength;
-      for (let at = 12; at < bytes.length;) {
-        const length = u32(at), type = u32(at + 4); at += 8;
-        if (at + length > bytes.length) throw new Error('Truncated GLB chunk');
-        if (type === 0x4e4f534a) doc = JSON.parse(new TextDecoder().decode(bytes.subarray(at, at + length)));
-        if (type === 0x004e4942) { binary = at; binLength = length; }
-        at += length;
-      }
-      if (!doc || !binary) throw new Error('Missing GLB JSON or binary chunk');
-      function accessor(id, indices) {
-        const a = doc.accessors[id], b = doc.bufferViews[a.bufferView];
-        if (a.sparse || b.buffer !== 0 || (indices ? a.type !== 'SCALAR' || ![5123, 5125].includes(a.componentType) :
-          a.type !== 'VEC3' || a.componentType !== 5126)) throw new Error('Unsupported arena accessor');
-        const size = indices ? (a.componentType === 5123 ? 2 : 4) : 12;
-        const stride = b.byteStride || size, start = b.byteOffset || 0, offset = a.byteOffset || 0;
-        if (stride < size || start + b.byteLength > binLength || offset + (a.count - 1) * stride + size > b.byteLength) {
-          throw new Error('Arena accessor exceeds buffer view');
+    static fromScene(scene) {
+      scene.parent?.updateWorldMatrix(true, false);
+      scene.updateMatrixWorld(true);
+      const triangles = [], point = scene.position.clone();
+      scene.traverseVisible(mesh => {
+        if (!mesh.isMesh) return;
+        const { index, attributes, drawRange, groups } = mesh.geometry;
+        const count = index ? index.count : attributes.position.count;
+        const ranges = Array.isArray(mesh.material) ? groups.filter(g => mesh.material[g.materialIndex]?.visible) :
+          mesh.material?.visible ? [drawRange] : [];
+        const matrix = mesh.isInstancedMesh ? mesh.matrixWorld.clone() : mesh.matrixWorld;
+        for (let instance = 0; instance < (mesh.isInstancedMesh ? mesh.count : 1); instance++) {
+          if (mesh.isInstancedMesh) {
+            mesh.getMatrixAt(instance, matrix);
+            matrix.premultiply(mesh.matrixWorld);
+          }
+          // Three flips the front face for mirrored meshes; retain outward normals for solid tests.
+          const mirrored = matrix.determinant() < 0, positions = [];
+          const vertex = i => {
+            const id = index ? index.getX(i) : i;
+            return positions[id] ??= mesh.getVertexPosition(id, point).applyMatrix4(matrix).toArray();
+          };
+          for (const { start, count: length } of ranges) {
+            const end = Math.min(start + length, drawRange.start + drawRange.count, count);
+            for (let i = Math.max(start, drawRange.start); i + 2 < end; i += 3) {
+              const a = vertex(i), b = vertex(i + 1), c = vertex(i + 2);
+              triangles.push(mirrored ? [a, c, b] : [a, b, c]);
+            }
+          }
         }
-        return Array.from({ length: a.count }, (_, i) => {
-          const at = binary + start + offset + i * stride;
-          if (indices) return size === 2 ? view.getUint16(at, true) : u32(at);
-          return [view.getFloat32(at, true), view.getFloat32(at + 4, true), view.getFloat32(at + 8, true)];
-        });
-      }
-      const triangles = [], positions = new Map();
-      function add(id) {
-        const node = doc.nodes[id];
-        if (node.mesh !== undefined) for (const p of doc.meshes[node.mesh].primitives) {
-          if ((p.mode ?? 4) !== 4) throw new Error('Arena mesh is not triangles');
-          const id = p.attributes.POSITION;
-          if (!positions.has(id)) positions.set(id, accessor(id, false));
-          const pts = positions.get(id), indices = accessor(p.indices, true);
-          if (indices.length % 3) throw new Error('Incomplete arena triangle');
-          for (let i = 0; i < indices.length; i += 3) triangles.push([pts[indices[i]], pts[indices[i + 1]], pts[indices[i + 2]]]);
-        }
-        for (const child of node.children || []) add(child);
-      }
-      // The converter bakes the entire default scene into world-space identity nodes.
-      for (const id of doc.scenes[doc.scene ?? 0].nodes) add(id);
+      });
       return new MeshWorld(triangles);
     }
 

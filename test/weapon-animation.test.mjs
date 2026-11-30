@@ -1,29 +1,24 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import { Box3, PropertyBinding, Vector3 } from 'three';
-import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { unzipSync } from 'three/addons/libs/fflate.module.js';
+import { loadModelFile } from '../server/model-loader.mjs';
 import { createWeaponAnimator } from '../public/js/weapon-animation.mjs';
 
 const guns = [['Rifle', 'RifleArmature', 0.1, 1.5], ['SniperRifle', 'SniperRifle ', 1, 2], ['Shotgun', 'ShotgunArmature', 0.95, 2.2]];
-const load = async name => new GLTFLoader().parseAsync(
-  Uint8Array.from(await readFile(new URL(`../public/models/${name}.glb`, import.meta.url))).buffer, '');
+const load = name => loadModelFile(new URL(`../public/models/${name}.glb`, import.meta.url));
 
-test('conversion preserves every supplied FBX take, track, time and key value', async t => {
-  let archive;
-  try { archive = await readFile(new URL('../3d/FBX-20261130T065459Z-1-001.zip', import.meta.url)); }
-  catch (err) { if (err.code === 'ENOENT') return t.skip('Offline source archive not installed'); throw err; }
-  const files = unzipSync(archive, { filter: e => guns.some(([name]) => e.name === `FBX/${name}.fbx`) });
+test('conversion preserves every supplied FBX take, track, time and key value', async () => {
+  // Fingerprinted directly from the original FBXs, so this runs without the authoring ZIP.
+  const fingerprints = {
+    Rifle: 'e8369078a98eb0c71b7b966bbdb0e3580a6991e4eb5a6334cb3eb7609a34b39f',
+    Shotgun: '6ff15e371504e498bb5676d6c981c727a461bf04c312ea04dfbeefae4da04da4',
+    SniperRifle: '1799452fed2f02811081e755f707b0b6be5f6e4ef988f5e03a69636fca9b4c5b'
+  };
   for (const [name] of guns) {
-    const source = new FBXLoader().parse(files[`FBX/${name}.fbx`].buffer, '');
     const { animations } = await load('view-' + name);
-    assert.deepEqual(animations.map(c => c.name), source.animations.map(c => c.name));
-    for (const [i, clip] of animations.entries()) {
-      assert.equal(clip.duration, source.animations[i].duration);
-      assert.deepEqual(clip.tracks.map(t => [t.name, t.times, t.values]), source.animations[i].tracks.map(t => [t.name, t.times, t.values]));
-    }
+    const keys = animations.map(c => [c.name, c.duration, c.tracks.map(t => [t.name, Array.from(t.times), Array.from(t.values)])]);
+    assert.equal(createHash('sha256').update(JSON.stringify(keys)).digest('hex'), fingerprints[name], name);
   }
 });
 

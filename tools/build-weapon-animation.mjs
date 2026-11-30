@@ -1,8 +1,8 @@
-// Offline: node tools/build-weapon-animation.mjs (uses only the game's pinned Three).
+// Offline: node tools/build-weapon-animation.mjs (requires the original FBX archive).
 import { readFile, writeFile } from 'node:fs/promises';
 import { Box3, Color, Matrix4, MeshStandardMaterial, Object3D, Scene, Uint8BufferAttribute, Vector3 } from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { loadModelFile } from '../server/model-loader.mjs';
 import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { unzipSync } from 'three/addons/libs/fflate.module.js';
@@ -16,7 +16,7 @@ const names = ['Rifle', 'SniperRifle', 'Shotgun'];
 const models = new URL('../public/models/', import.meta.url);
 const archive = new URL('../3d/FBX-20261130T065459Z-1-001.zip', import.meta.url);
 const files = unzipSync(await readFile(archive), { filter: entry => names.some(n => entry.name === `FBX/${n}.fbx`) });
-const kit = (await new GLTFLoader().parseAsync(Uint8Array.from(await readFile(new URL('weapons.glb', models))).buffer, '')).scene;
+const kit = (await loadModelFile(new URL('weapons.glb', models))).scene;
 // Match the named MTL regions and linear vertex colors in tools/convert_weapons.py.
 const palette = { LightWood: 0xaf754c, DarkWood: 0x70452e, Black: 0x353c43, Barrels: 0x58636d, Barrel: 0x58636d,
   Metal: 0x78858e, DarkMetal: 0x505b66, Green: 0x71825b, Trigger: 0x747d83, Magazine: 0x465149 };

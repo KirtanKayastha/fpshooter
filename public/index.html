@@ -1458,7 +1458,6 @@
       pilotClips = createClipLibrary(gltf, GameConfig.walkSpeed);
       pilotNear = gltf.scene.getObjectByName('Trooper').geometry;
       pilotFar = gltf.scenes[1].getObjectByName('Distant').geometry;
-      Object.assign(pilotFar.attributes, pilotNear.attributes);
       trooperTemplate = gltf.scene;
       for (const live of remotes.values()) mountTrooper(live);
       return loadOptionalMixamo(pilotClips, trooperTemplate);

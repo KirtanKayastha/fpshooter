@@ -19,9 +19,9 @@ if (require.main === module) {
       return { x, z, feetY };
     };
   }
-  require('../server/server');
-  // Choose a pickup kind, not its position, without adding a server option.
-  if (draw !== undefined) Math.random = () => draw;
+  const server = require('../server/server');
+  // Control gameplay draws only after Three has generated the scene's UUIDs.
+  if (draw !== undefined) server.once('listening', () => { Math.random = () => draw; });
 }
 
 async function startServer(t, spawns = [], draw) {

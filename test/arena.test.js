@@ -1,18 +1,19 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
 const test = require('node:test');
 const Arena = require('../public/js/arena');
 const config = require('../public/js/game-config');
 const MeshWorld = require('../public/js/mesh-world');
+const loadArenaWorld = require('../server/arena-world');
 const { connect, startServer } = require('../test-support/live-server');
 
 const quad = (a, b, c, d) => [[a, b, c], [a, c, d]];
 const floor = quad([-20, 0, -20], [-20, 0, 20], [20, 0, 20], [20, 0, -20]);
 const wallX = quad([0, 0, -4], [0, 3, -4], [0, 3, 4], [0, 0, 4]);
 const wallZ = quad([-4, 0, 0], [-4, 3, 0], [4, 3, 0], [4, 0, 0]);
-const authored = MeshWorld.fromGLB(readFileSync(require.resolve('../public/models/arena.glb')));
+let authored;
+test.before(async () => { authored = await loadArenaWorld(); });
 
 function near(actual, expected, tolerance = 1e-6) {
   assert.ok(Number.isFinite(actual) && Math.abs(actual - expected) <= tolerance,

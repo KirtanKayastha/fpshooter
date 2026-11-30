@@ -15,10 +15,9 @@ const ProjectilePhysics = require('../public/js/projectile');
 const Arena = require('../public/js/arena');
 const Grapple = require('../public/js/grapple');
 const config = require('../public/js/game-config');
+const loadArenaWorld = require('./arena-world');
 const G = config.grapple;
-const world = require('../public/js/mesh-world').fromGLB(
-  require('node:fs').readFileSync(path.join(__dirname, '../public', config.arenaUrl)));
-console.info('[arena] collision bounds (metres)', world.bounds);
+let world;
 
 const PORT = process.env.PORT || 8080;
 const TICK_HZ = 30;
@@ -589,8 +588,8 @@ function explodeGrenade(p, room) {
   }
 }
 
-let lastTick = Date.now();
-setInterval(() => {
+let lastTick;
+function tick() {
   const now = Date.now();
   const dt = Math.min((now - lastTick) / 1000, 0.1);
   lastTick = now;
@@ -746,8 +745,19 @@ setInterval(() => {
       powerups: [...room.pickups.values()].map(u => ({ id: u.id, type: u.type, x: u.x, z: u.z, feetY: u.feetY }))
     });
   }
-}, Math.round(1000 / TICK_HZ));
+}
 
-server.listen(PORT, () => {
-  console.log(`FpShooter server listening on http://localhost:${PORT}`);
+loadArenaWorld().then(readyWorld => {
+  world = readyWorld;
+  console.info('[arena] collision bounds (metres)', world.bounds);
+  server.listen(PORT, () => {
+    lastTick = Date.now();
+    setInterval(tick, Math.round(1000 / TICK_HZ));
+    console.log(`FpShooter server listening on http://localhost:${server.address().port}`);
+  });
+}).catch(err => {
+  console.error('[arena] cannot start server:', err);
+  process.exitCode = 1;
 });
+
+module.exports = server;

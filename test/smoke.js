@@ -65,9 +65,8 @@ test('both map URLs use the authored cover, movement, combat and respawn over We
   const bi = await checkInit(b, target);
   b.send({ type: 'input', slot: 2 });
 
-  const asset = await fetch(`http://${host}${ai.arena}`);
-  assert.equal(asset.status, 200);
-  const world = MeshWorld.fromGLB(await asset.arrayBuffer());
+  const { loadModelFile } = await import('../server/model-loader.mjs');
+  const world = MeshWorld.fromScene((await loadModelFile(new URL(ai.arena, `http://${host}`))).scene);
   const faceZ = ai.z + world.raycast([ai.x, ai.feetY + 1, ai.z], [0, 0, 1], 10);
   assert.ok(Math.abs(faceZ + 12.9) < 0.01, 'the advertised mesh must have the authored column face');
   const contactZ = faceZ - Arena.RADIUS;

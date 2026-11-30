@@ -1,7 +1,9 @@
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { BufferGeometry, Float32BufferAttribute, Matrix4, Mesh, MeshLambertMaterial, Vector3 } from 'three';
 
-const loader = new GLTFLoader();
+const draco = new DRACOLoader().setDecoderPath('/vendor/three-0.165.0/addons/libs/draco/gltf/');
+const loader = new GLTFLoader().setDRACOLoader(draco);
 const models = new Map();
 
 // Cache the in-flight parse as well as the result. Instances share geometry and textures.
@@ -13,13 +15,9 @@ export function loadModel(url) {
   return models.get(url);
 }
 
-// Rendering and collision consume the same bytes, origin, and scale.
 export async function loadArena(url) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
-  const bytes = await response.arrayBuffer();
-  const { scene } = await loader.parseAsync(bytes, new URL('.', response.url).href);
-  return { scene, world: globalThis.MeshWorld.fromGLB(bytes) };
+  const { scene } = await loadModel(url);
+  return { scene, world: globalThis.MeshWorld.fromScene(scene) };
 }
 
 // Bake the pilot's already-posed sleeves and gloves once. No second animated skeleton in first person.

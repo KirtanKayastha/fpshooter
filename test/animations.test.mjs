@@ -1,17 +1,26 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { loadModelFile } from '../server/model-loader.mjs';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { createCharacterAnimator, createClipLibrary, loadOptionalMixamo } from '../public/js/character-animation.mjs';
 import config from '../public/js/game-config.js';
 
-// The animation/bind-pose tests don't upload any textures to a GPU.
-globalThis.self = globalThis;
-globalThis.createImageBitmap = async () => ({ width: 1, height: 1, close() {} });
-const bytes = await readFile(new URL('../public/models/trooper.glb', import.meta.url));
-const pilot = await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length), '');
+const pilot = await loadModelFile(new URL('../public/models/trooper.glb', import.meta.url));
+
+test('the distant tier can use the same animated skeleton without borrowing near-tier vertices', () => {
+  const root = clone(pilot.scene), mesh = root.getObjectByName('Trooper');
+  mesh.geometry = pilot.scenes[1].getObjectByName('Distant').geometry;
+  const { position, skinIndex, skinWeight, normal, tangent, uv } = mesh.geometry.attributes;
+  for (const attr of [skinIndex, skinWeight, normal, tangent, uv]) assert.equal(attr.count, position.count);
+  const bounds = () => new THREE.Box3().setFromObject(root, true);
+  const standing = bounds();
+  assert.ok(Math.abs(standing.min.y) < 0.001 && Math.abs(standing.max.y - config.height) < 0.005);
+  const animator = createCharacterAnimator(root, createClipLibrary(pilot, config.walkSpeed), config);
+  for (let i = 0; i < 100; i++) animator.update(.025, { dead: true });
+  assert.ok(bounds().max.y < standing.max.y - 0.5, 'the distant mesh must follow the falling skeleton');
+  animator.dispose();
+});
 
 test('the 1.8 m trooper crossfades, paces feet by measured speed, and holds Death until reset', () => {
   assert.deepEqual(pilot.animations.map(c => c.name), []);

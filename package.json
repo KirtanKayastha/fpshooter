@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "node --test",
+    "models:compress": "node tools/compress-models.mjs",
     "start": "node server/server.js",
     "dev": "nodemon server/server.js"
   },
@@ -13,11 +14,19 @@
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "draco3dgltf": "1.5.7",
     "express": "^5.2.1",
     "three": "0.165.0",
     "ws": "^8.21.3"
   },
   "devDependencies": {
-    "nodemon": "^3.1.14"
+    "@gltf-transform/core": "4.2.1",
+    "@gltf-transform/extensions": "4.2.1",
+    "@gltf-transform/functions": "4.2.1",
+    "nodemon": "^3.1.14",
+    "sharp": "0.34.5"
+  },
+  "overrides": {
+    "ndarray-pixels": "5.0.1"
   }
 }

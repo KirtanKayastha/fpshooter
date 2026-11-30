@@ -4,8 +4,10 @@ const assert = require('node:assert/strict');
 const Grapple = require('../public/js/grapple');
 const config = require('../public/js/game-config');
 const Arena = require('../public/js/arena');
-const world = require('../public/js/mesh-world').fromGLB(require('fs').readFileSync(require.resolve('../public/models/arena.glb')));
+const loadArenaWorld = require('../server/arena-world');
 const { startServer, connect } = require('../test-support/live-server');
+let world;
+test.before(async () => { world = await loadArenaWorld(); });
 
 test('A: the first tap jumps immediately; fast taps hook/release once; late taps still jump', {timeout:5000}, async t => {
   const input = Grapple.tapInput();
@@ -168,13 +170,16 @@ test('shooting a hooked enemy ends the cable, preserves velocity and does not do
 });
 
 test('a facing live bot breaks its tether and actually fires at the grappler', {timeout:10000}, async t=>{
-  const c=connect(t,await startServer(t,[B,A],0),{bots:1,diff:'hard'});const {id}=await c.next('init');
+  // This 24 m lane stays open whether the bot's clock-driven strafe is on or off.
+  const c=connect(t,await startServer(t,[[-9.5,10,0],[-9,-14,0]],0),{bots:1,diff:'hard'});const {id}=await c.next('init');
   let bot,me;
   do {const list=(await c.next('snapshot')).players;bot=list.find(p=>p.id.startsWith('b'));me=list.find(p=>p.id===id);}while(bot.sp);
   c.send({type:'grapple',action:'fire',dir:[bot.x-me.x,bot.y-config.grapple.chestDrop-me.y,bot.z-me.z]});
-  let broken=false;
-  for(;;){const m=await c.next();if(m.type==='hook'&&m.event==='broken') broken=true;
-    if(broken&&m.type==='shot'&&m.by===bot.id) break;
+  const fire=await c.next('hook');assert.equal(fire.event,'fire');assert.equal(fire.hook.target,bot.id);
+  assert.equal((await c.next('hook')).event,'attach');
+  assert.equal((await c.next('hook')).event,'broken');
+  for(;;){const m=await c.next();
+    if(m.type==='shot'&&m.by===bot.id) break;
     assert.ok(!(m.type==='death'&&m.victim===bot.id));
   }
 });

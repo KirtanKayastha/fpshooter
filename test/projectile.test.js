@@ -5,13 +5,15 @@ const { readFileSync } = require('node:fs');
 const test = require('node:test');
 const { runInNewContext } = require('node:vm');
 const MeshWorld = require('../public/js/mesh-world');
+const loadArenaWorld = require('../server/arena-world');
 const { RADIUS, launch, advance } = require('../public/js/projectile');
 
 const quad = (a, b, c, d) => [[a, b, c], [a, c, d]];
 const floor = quad([-20, 0, -20], [-20, 0, 20], [20, 0, 20], [20, 0, -20]);
 const wallX = x => quad([x, 0, -2], [x, 2, -2], [x, 2, 2], [x, 0, 2]);
 const wallZ = quad([-2, 0, 0], [-2, 2, 0], [2, 2, 0], [2, 0, 0]);
-const authored = MeshWorld.fromGLB(readFileSync(require.resolve('../public/models/arena.glb')));
+let authored;
+test.before(async () => { authored = await loadArenaWorld(); });
 const item = fields => ({ kind: 'grenade', x: 0, y: 1, z: 0, vx: 0, vy: 0, vz: 0, ...fields });
 
 function near(actual, expected, tolerance = 1e-6) {
