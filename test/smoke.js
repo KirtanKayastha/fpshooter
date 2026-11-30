@@ -12,6 +12,7 @@ async function checkInit(client, x, z) {
   assert.ok(Number.isFinite(init.ry));
   const snapshot = await client.next('snapshot');
   const self = snapshot.players.find(p => p.id === init.id);
+  assert.equal(self.slot, 1);
   assert.deepEqual([self.x, self.z], [init.x, init.z]);
   assert.ok(Math.abs(self.ry - init.ry) <= 0.01, 'init yaw disagrees with snapshot');
   return init;
@@ -31,6 +32,7 @@ test('room map, solid cover, combat, scoreboard and respawn agree over WebSocket
   const ai = await checkInit(a, 0, -25);
   const b = connect(t, host, { room: 'smoke', map: 1 });
   const bi = await checkInit(b, 8, -24);
+  b.send({ type: 'input', slot: 2 });
 
   const wall = Arena.MAP_LAYOUTS[2].find(([x, z]) => x === 0 && z === -20);
   const contactZ = wall[1] - wall[3] / 2 - Arena.RADIUS;
@@ -42,6 +44,7 @@ test('room map, solid cover, combat, scoreboard and respawn agree over WebSocket
     assert.equal(self.x, ai.x);
     assert.ok(self.z <= contactZ + 0.01, `walked into map 2's cover at z=${self.z}`);
     held = Math.abs(self.z - contactZ) <= 0.01 ? held + 1 : 0;
+    if (held) assert.equal(players.find(p => p.id === bi.id).slot, 2, 'observer must see the equipped DMR');
   }
   assert.equal(held, 8, 'player should approach cover and stay stopped while pushing into it');
   a.send({ type: 'input', keys: {}, ry: 0 });

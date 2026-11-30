@@ -173,6 +173,10 @@ function updateBot(bot, room, dt, now) {
 }
 
 const app = express();
+const threeBuild = path.dirname(require.resolve('three'));
+const vendorCache = { maxAge: '1y', immutable: true };
+app.use('/vendor/three-0.165.0/build', express.static(threeBuild, vendorCache));
+app.use('/vendor/three-0.165.0/addons', express.static(path.join(threeBuild, '../examples/jsm'), vendorCache));
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 const server = http.createServer(app);
@@ -188,6 +192,7 @@ function spawnPlayer(p, room, now = Date.now()) {
   const { x, z } = Arena.spawnPoint(room.props);
   Object.assign(p, Arena.playerAt(x, z), {
     ry: round2(Math.random() * Math.PI * 2), pt: 0, y: Arena.EYE, crouch: 0, sm: 1, jumpAck: 0,
+    weaponSlot: 1,
     keys: { w: false, a: false, s: false, d: false },
     alive: true, hp: MAX_HP, deadUntil: 0, spawnUntil: now + SPAWN_PROTECT_MS,
     mag: { 1: WEAPONS[1].mag, 2: WEAPONS[2].mag, 5: WEAPONS[5].mag },
@@ -427,6 +432,10 @@ wss.on('connection', (ws, req) => {
 
     if (msg.type === 'input') {
       if (!player.alive) return;
+      const slot = msg.slot;
+      if (slot === 1 || slot === 2 || slot === 5 || (slot === 3 && player.nades) || (slot === 4 && player.smokes)) {
+        player.weaponSlot = slot;
+      }
       if (msg.keys && typeof msg.keys === 'object') {
         player.keys.w = !!msg.keys.w;
         player.keys.a = !!msg.keys.a;
@@ -618,6 +627,7 @@ setInterval(() => {
         grounded: p.grounded,
         jump2Used: p.jump2Used,
         jumpAck: p.jumpAck,
+        slot: p.weaponSlot,
         z: round2(p.z),
         ry: round2(p.ry),
         pt: round2(p.pt ?? 0),
